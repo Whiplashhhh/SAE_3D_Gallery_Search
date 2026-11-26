@@ -11,6 +11,11 @@ Règles :
   ne choisis pas en silence : écris la contradiction dans `divergences_entre_vues`.
 - Une partie visible sur une vue et absente d'une autre n'est pas une contradiction :
   elle est peut-être simplement cachée sur l'autre vue.
+- Une vue qui ne montre que le dessous ou le socle n'apporte rien sur l'objet :
+  appuie-toi sur les vues où l'objet est reconnaissable. Ce n'est pas une
+  contradiction.
+- Ne mentionne pas l'orientation de l'objet ni le socle dans la description,
+  sauf s'ils font partie de l'objet.
 - Écris en français, avec des phrases courtes et factuelles.
 
 Réponds uniquement avec un objet JSON, sans texte autour, avec ces champs :
