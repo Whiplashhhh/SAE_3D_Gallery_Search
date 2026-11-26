@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 from collections.abc import Sequence
 from typing import Any
@@ -96,12 +97,21 @@ class ClientOllama:
         modele: str,
         messages: Sequence[dict[str, Any]],
         schema: Any | None = None,
-        images: Sequence[str] | None = None,
-    ) -> dict[str, Any]:
-        """Envoie un message à l'API de chat Ollama en mode JSON structuré."""
+        images: Sequence[bytes] | None = None,
+    ) -> str:
+        """Envoie un message à l'API de chat Ollama et renvoie le texte de la réponse.
+
+        Les images (octets bruts) sont encodées en base64 et jointes au dernier
+        message, comme l'attend Ollama. La validation du texte reste au lot
+        appelant (D28).
+        throw OllamaErreur si la requête échoue ou si la réponse n'a pas de texte.
+        """
+        messages = [dict(message) for message in messages]
+        if images:
+            messages[-1]["images"] = [base64.b64encode(image).decode("ascii") for image in images]
         payload: dict[str, Any] = {
             "model": modele,
-            "messages": list(messages),
+            "messages": messages,
             "stream": False,
         }
         if schema is not None:
@@ -109,9 +119,12 @@ class ClientOllama:
                 payload["format"] = schema.model_json_schema()
             else:
                 payload["format"] = schema
-        if images is not None:
-            payload["images"] = list(images)
-        return self._requete_json("POST", "/api/chat", payload)
+        reponse = self._requete_json("POST", "/api/chat", payload)
+        message = reponse.get("message")
+        texte = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(texte, str) or not texte.strip():
+            raise OllamaErreur("Réponse Ollama /api/chat invalide : texte absent.")
+        return texte
 
     def est_joignable(self) -> bool:
         """Indique si l'endpoint Ollama répond avec un statut HTTP de succès."""
