@@ -62,6 +62,7 @@ commit depuis le 26/11.
 
 **US 5.5** — *Suite logique (reporté au sprint 5 par le sprint 4).* En tant que développeur du Lot C, les nouvelles fiches écrites par le Lot B sont indexées dans ChromaDB sans redémarrer l'API : `scripts/indexer.py` (ou une route `POST /api/indexation`) lit le dossier des fiches depuis `obtenir_config()` au lieu des chemins `data/` et `donnees/fiches` écrits en dur, et n'indexe que les fiches absentes de ChromaDB.
 *Vérification* : un test dans `tests/test_recherche/` indexe 2 fiches, en ajoute une troisième, relance l'indexation et vérifie `compter() == 3` sans doublon.
+La commande `uv run python scripts/indexer.py`, exécutée depuis `backend/`, utilise les chemins `dossier_fiches` et `chemin_chroma` de la configuration ; une nouvelle exécution ajoute uniquement les identifiants manquants.
 
 **US 5.6** (HS, avec l'équipe) — *Premier essai de bout en bout.* En tant qu'équipe, un modèle de `donnees/modeles/` passe par toute la chaîne : rendu (Lot A), fiche (Lot B, Ollama réel), indexation puis recherche (Lot C). La commande suivie et le résultat sont notés dans `docs/` (court compte rendu, capture de la page de résultats). Dépend des US 5.1 à 5.5 : à faire en séance commune en fin de semaine.
 *Vérification* : une requête en langage naturel décrivant le modèle le renvoie dans les 3 premiers résultats de `POST /api/recherche`. Essai manuel, hors DoD (il demande Blender et Ollama).
@@ -87,6 +88,7 @@ commit depuis le 26/11.
 - **Correctif Ollama hors de `main`** : `chat()` ne joint pas les images sur `main` ; tout essai réel du Lot B y échoue. L'US 5.1 est à faire en premier.
 - **Socle commun modifié sans annonce** : 11f046e (Lot C) touche `contrats/`, `ollama/client.py` et `config`, et 6990887 (Lot B) touche aussi `ollama/client.py`. Risque de conflit à la fusion de l'US 5.1 ; vérifier que les deux changements cohabitent.
 - **Rythme** : aucun commit depuis le 26/11 (12 jours). La charge reste à 2 US par personne, chaque US doit pouvoir être fusionnée seule.
+- **Chemins en dur côté Lot C** : corrigé dans `scripts/indexer.py` par l'US 5.5 ; les chemins des fiches et de ChromaDB viennent maintenant de la configuration. (La dimension `768` par défaut de `ia/vectorisation.py`, signalée au sprint 4, a été retirée par 9a14724.)
 - **Chemins en dur côté Lot C** : `scripts/indexer.py` écrit `data/` et `donnees/fiches` en dur, contraire à la DoD ; corrigé par l'US 5.5. (La dimension `768` par défaut de `ia/vectorisation.py`, signalée au sprint 4, a été retirée par 9a14724.)
 - **Qualité des sorties LLM** : l'essai réel a déjà demandé de revoir les prompts (e73b42b). Les tests restent avec client simulé ; la qualité réelle sera jugée lors de l'US 5.6.
 - **Blender** : version et chemin variables selon les machines (`BLENDER_BIN`). `scene_blender.py` (269 lignes) n'est pas testé ; seul le test de bout en bout du script le couvre.
