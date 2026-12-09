@@ -34,18 +34,22 @@ class ServiceIndexation:
         self.chroma.supprimer(identifiant)
 
     def indexer_fiches(self, chargeur: ChargeurFiches) -> int:
-        """Synchronise l'index complet et supprime les identifiants devenus obsolètes.
+        """Synchronise les fiches en ajoutant seulement celles qui manquent.
 
-        Retourne le nombre de fiches chargées et indexées.
+        Retire les identifiants devenus obsolètes et retourne le nombre de
+        fiches nouvellement indexées.
         """
         fiches = chargeur.charger()
-        identifiants = {fiche.id_modele for fiche in fiches}
-        obsoletes = [
-            identifiant
-            for identifiant in self.chroma.lister_identifiants()
-            if identifiant not in identifiants
-        ]
-        self.chroma.supprimer_plusieurs(obsoletes)
+        identifiants_fiches = {fiche.id_modele for fiche in fiches}
+        identifiants_indexes = set(self.chroma.lister_identifiants())
+        self.chroma.supprimer_plusieurs(
+            list(identifiants_indexes - identifiants_fiches)
+        )
+        nombre_indexes = 0
         for fiche in fiches:
+            if fiche.id_modele in identifiants_indexes:
+                continue
             self.indexer(fiche)
-        return len(fiches)
+            identifiants_indexes.add(fiche.id_modele)
+            nombre_indexes += 1
+        return nombre_indexes
