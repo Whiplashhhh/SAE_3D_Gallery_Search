@@ -89,6 +89,7 @@ La commande `uv run python scripts/indexer.py`, exécutée depuis `backend/`, ut
 - **Socle commun modifié sans annonce** : 11f046e (Lot C) touche `contrats/`, `ollama/client.py` et `config`, et 6990887 (Lot B) touche aussi `ollama/client.py`. Risque de conflit à la fusion de l'US 5.1 ; vérifier que les deux changements cohabitent.
 - **Rythme** : aucun commit depuis le 26/11 (12 jours). La charge reste à 2 US par personne, chaque US doit pouvoir être fusionnée seule.
 - **Chemins en dur côté Lot C** : corrigé dans `scripts/indexer.py` par l'US 5.5 ; les chemins des fiches et de ChromaDB viennent maintenant de la configuration. (La dimension `768` par défaut de `ia/vectorisation.py`, signalée au sprint 4, a été retirée par 9a14724.)
+- **Chemins en dur côté Lot C** : `scripts/indexer.py` écrit `data/` et `donnees/fiches` en dur, contraire à la DoD ; corrigé par l'US 5.5. (La dimension `768` par défaut de `ia/vectorisation.py`, signalée au sprint 4, a été retirée par 9a14724.)
 - **Qualité des sorties LLM** : l'essai réel a déjà demandé de revoir les prompts (e73b42b). Les tests restent avec client simulé ; la qualité réelle sera jugée lors de l'US 5.6.
 - **Blender** : version et chemin variables selon les machines (`BLENDER_BIN`). `scene_blender.py` (269 lignes) n'est pas testé ; seul le test de bout en bout du script le couvre.
 - **Front non testé automatiquement** : seule la compilation (`npm run build`) vérifie le front. Les régressions d'affichage ne sont détectées qu'à la main.

@@ -28,6 +28,8 @@ nav:
       - Sprint 1: monitoring/sprint-01.md
       - Sprint 2: monitoring/sprint-02.md
       - Sprint 3: monitoring/sprint-03.md
+      - Sprint 4: monitoring/sprint-04.md
+      - Sprint 5: monitoring/sprint-05.md
 
 markdown_extensions:
   - admonition
