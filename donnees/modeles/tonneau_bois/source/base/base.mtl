@@ -1,0 +1,5 @@
+# Ajouté pour le projet : base.obj référence ce fichier, absent de l'archive d'origine.
+newmtl place_holder
+Kd 1.000 1.000 1.000
+map_Kd texture_diffuse.png
+map_Bump texture_normal.png
