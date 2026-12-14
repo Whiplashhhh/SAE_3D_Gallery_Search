@@ -6,20 +6,27 @@ Indexation d'un modèle rendu (Lot B) : manifeste du Lot A -> fiche pour le Lot 
 Enchaîne decrire_vue() pour chaque vue, fusionner_descriptions() puis
 vectoriser(). La fiche n'est écrite qu'à la toute fin, de façon atomique : un
 échec à n'importe quelle étape est journalisé et ne laisse aucune fiche partielle
+
+indexer_rendus() fait de même pour tous les manifestes du dossier des rendus,
+en sautant les modèles qui ont déjà leur fiche
 """
 
 import time
 from collections.abc import Iterable
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from config import RACINE, Config, obtenir_config
 from contrats import (
     VERSION_CONTRATS,
+    ContratInvalide,
     DescriptionVue,
     DureeMs,
     Embedding,
     FicheModele,
     ManifesteRendu,
+    charger_manifeste,
+    deja_traite,
     ecrire_json,
     journaliser,
 )
@@ -31,12 +38,30 @@ from semantique.vue import DescriptionImpossible, decrire_vue
 NB_MAX_COULEURS = 10
 """Limite de couleurs_dominantes dans FicheModele."""
 
+NOM_MANIFESTE = "manifeste_rendu.json"
+"""Nom du manifeste écrit par le Lot A dans donnees/rendus/<id_modele>/."""
+
 ERREURS_INDEXATION = (
     DescriptionImpossible,
     FusionImpossible,
     DimensionEmbeddingInvalide,
     OllamaErreur,
+    OSError,  # image de vue absente ou illisible
 )
+
+
+@dataclass
+class BilanIndexation:
+    """Chemins des manifestes traités par indexer_rendus(), selon leur issue."""
+
+    indexes: list[Path] = field(default_factory=list)
+    sautes: list[Path] = field(default_factory=list)
+    echecs: list[Path] = field(default_factory=list)
+
+
+def chemin_fiche(id_modele: str, config: Config, racine: Path = RACINE) -> Path:
+    """Chemin de la fiche du modèle, dans le dossier lu par le Lot C."""
+    return racine / config.dossier_fiches / f"{id_modele}.json"
 
 
 def _sans_doublon(valeurs: Iterable[str]) -> list[str]:
@@ -118,4 +143,47 @@ def indexer_modele(
         ),
         duree_ms=DureeMs(vlm=duree_vlm, llm=duree_llm, embedding=duree_embedding),
     )
-    return ecrire_json(fiche, racine / config.dossier_fiches / f"{id_modele}.json")
+    return ecrire_json(fiche, chemin_fiche(id_modele, config, racine))
+
+
+def indexer_rendus(
+    client: ClientOllama,
+    *,
+    config: Config | None = None,
+    racine: Path = RACINE,
+) -> BilanIndexation:
+    """Indexe chaque manifeste de dossier_rendus qui n'a pas encore de fiche.
+
+    Un manifeste illisible ou un modèle en échec est journalisé puis compté
+    dans le bilan : il n'arrête pas les autres.
+    """
+    config = config or obtenir_config()
+    bilan = BilanIndexation()
+
+    for chemin_manifeste in sorted((racine / config.dossier_rendus).glob(f"*/{NOM_MANIFESTE}")):
+        try:
+            manifeste = charger_manifeste(chemin_manifeste)
+        except (ContratInvalide, OSError) as erreur:
+            journaliser(
+                config.chemin_journal,
+                "B",
+                "manifeste_invalide",
+                f"{chemin_manifeste} : {type(erreur).__name__} : {erreur}",
+                niveau="erreur",
+            )
+            bilan.echecs.append(chemin_manifeste)
+            continue
+
+        if deja_traite(chemin_fiche(manifeste.id_modele, config, racine)):
+            bilan.sautes.append(chemin_manifeste)
+            continue
+
+        try:
+            indexer_modele(manifeste, client, config=config, racine=racine)
+        except ERREURS_INDEXATION:
+            # Déjà journalisé par indexer_modele()
+            bilan.echecs.append(chemin_manifeste)
+            continue
+        bilan.indexes.append(chemin_manifeste)
+
+    return bilan
