@@ -164,6 +164,35 @@ Pour chacune : **ce qu'on a choisi** et **pourquoi**.
 
 ---
 
+## 21-10-2026 — Lot B : description des vues
+
+### D27. `SortieVueVlm` remplace le nom `DescriptionVue` prévu pour le Lot B
+- **Choix** : la réponse du VLM pour une vue s'appelle `SortieVueVlm` et reste dans `semantique/`.
+- **Pourquoi** : `DescriptionVue` existe déjà dans `contrats` (vue décrite dans la fiche). La
+  sortie brute du VLM n'est pas un contrat entre lots.
+
+### D28. Qui refait une tentative en cas d'échec
+- **Choix** : `ClientOllama.chat()` renvoie le texte brut de la réponse et ne refait une tentative
+  qu'en cas de problème réseau ou de réponse vide. C'est le lot appelant qui valide le texte
+  avec son modèle Pydantic et qui redemande si la réponse est refusée. Les deux utilisent
+  `OLLAMA_TENTATIVES`.
+- **Pourquoi** : le client ne connaît pas les modèles des lots, et chaque cas d'échec n'est
+  traité qu'à un seul endroit.
+
+---
+
+## 26-11-2026 — Lot B : fiche du modèle
+
+### D29. La fusion produit aussi les métadonnées de la fiche
+- **Choix** : `SortieFusionLlm` contient aussi `titre`, `categorie`, `mots_cles` et `etat`, avec
+  les mêmes règles que `FicheModele`. `couleurs_dominantes` n'est pas demandé au LLM : c'est
+  l'union sans doublon des couleurs vues par le VLM (10 au plus). Les doublons de `mots_cles`
+  sont retirés par `indexer_modele()` avant l'écriture de la fiche.
+- **Pourquoi** : `FicheModele` exige ces champs et aucune étape ne les produisait. Un seul appel
+  au LLM suffit, et les couleurs restent celles réellement observées sur les vues.
+
+---
+
 ## 10-11-2026 — Lot A : prises de vue
 
 ### D30. Deux vues diagonales au lieu de six vues de face

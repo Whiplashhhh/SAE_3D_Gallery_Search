@@ -17,6 +17,21 @@ const router = createRouter({
       // which is lazy-loaded when the route is visited.
       component: () => import('../views/AboutView.vue'),
     },
+    {
+      path: '/recherche',
+      name: 'search',
+      component: () => import('../views/SearchResultsView.vue'),
+    },
+    {
+      path: '/modeles/:id',
+      name: 'model-detail',
+      component: () => import('../views/ModelDetailView.vue'),
+    },
+    {
+      path: '/ajouter',
+      name: 'add-model',
+      component: () => import('../views/AddModelView.vue'),
+    },
   ],
 })
 

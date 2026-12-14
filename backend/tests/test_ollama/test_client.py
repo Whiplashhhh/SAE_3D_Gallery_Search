@@ -1,0 +1,127 @@
+import httpx
+import pytest
+
+from src.ollama.client import ClientOllama, OllamaErreur
+
+
+def test_embed_repond_avec_vecteur_valide():
+    def gestionnaire(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/embed"
+        return httpx.Response(200, json={"embeddings": [[0.1, 0.2, 0.3]]})
+
+    client = ClientOllama(
+        "http://localhost:11434",
+        "embeddinggemma",
+        timeout_s=1,
+        tentatives=2,
+        http_client=httpx.Client(transport=httpx.MockTransport(gestionnaire)),
+    )
+    assert client.embed("bonjour") == [0.1, 0.2, 0.3]
+    client._client.close()
+
+
+def test_embed_relance_en_cas_de_json_invalide():
+    appels = {"count": 0}
+
+    def gestionnaire(request: httpx.Request) -> httpx.Response:
+        appels["count"] += 1
+        if appels["count"] == 1:
+            return httpx.Response(200, content=b"{not-json")
+        return httpx.Response(200, json={"embeddings": [[0.5, 0.6, 0.7]]})
+
+    client = ClientOllama(
+        "http://localhost:11434",
+        "embeddinggemma",
+        timeout_s=1,
+        tentatives=2,
+        http_client=httpx.Client(transport=httpx.MockTransport(gestionnaire)),
+    )
+    assert client.embed("bonjour") == [0.5, 0.6, 0.7]
+    client._client.close()
+
+
+def client_chat(gestionnaire):
+    return ClientOllama(
+        "http://localhost:11434",
+        "embeddinggemma",
+        timeout_s=1,
+        tentatives=1,
+        http_client=httpx.Client(transport=httpx.MockTransport(gestionnaire)),
+    )
+
+
+def test_chat_envoie_le_schema_et_les_images_dans_le_dernier_message():
+    import base64
+    import json
+
+    def gestionnaire(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        assert request.url.path == "/api/chat"
+        assert body["model"] == "llama3.1"
+        assert body["format"]["properties"]["reponse"]["type"] == "string"
+        # Ollama attend les images en base64 dans le message, pas à la racine
+        assert "images" not in body
+        assert "images" not in body["messages"][0]
+        assert body["messages"][-1]["images"] == [base64.b64encode(b"png").decode("ascii")]
+        return httpx.Response(200, json={"message": {"role": "assistant", "content": "ok"}})
+
+    client = client_chat(gestionnaire)
+    messages = [
+        {"role": "system", "content": "consignes"},
+        {"role": "user", "content": "bonjour"},
+    ]
+    texte = client.chat(
+        "llama3.1",
+        messages,
+        schema={"type": "object", "properties": {"reponse": {"type": "string"}}},
+        images=[b"png"],
+    )
+    # chat() renvoie le texte de la réponse (D28)
+    assert texte == "ok"
+    # La liste reçue n'est pas modifiée
+    assert "images" not in messages[-1]
+    client._client.close()
+
+
+def test_chat_sans_image_n_ajoute_pas_de_cle_images():
+    import json
+
+    def gestionnaire(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        assert all("images" not in message for message in body["messages"])
+        return httpx.Response(200, json={"message": {"content": "ok"}})
+
+    client = client_chat(gestionnaire)
+    assert client.chat("llama3.1", [{"role": "user", "content": "bonjour"}]) == "ok"
+    client._client.close()
+
+
+@pytest.mark.parametrize(
+    "reponse",
+    [{}, {"message": {}}, {"message": {"content": ""}}, {"message": {"content": "  "}}],
+)
+def test_chat_reponse_sans_texte_leve_exception_metier(reponse):
+    client = client_chat(lambda request: httpx.Response(200, json=reponse))
+    with pytest.raises(OllamaErreur):
+        client.chat("llama3.1", [{"role": "user", "content": "bonjour"}])
+    client._client.close()
+
+
+def test_embed_epuise_les_tentatives_et_leve_exception_metier():
+    appels = {"count": 0}
+
+    def gestionnaire(request: httpx.Request) -> httpx.Response:
+        appels["count"] += 1
+        raise httpx.ReadTimeout("timeout")
+
+    client = ClientOllama(
+        "http://localhost:11434",
+        "embeddinggemma",
+        timeout_s=1,
+        tentatives=3,
+        http_client=httpx.Client(transport=httpx.MockTransport(gestionnaire)),
+    )
+    with pytest.raises(OllamaErreur):
+        client.embed("bonjour")
+    assert appels["count"] == 3
+    client._client.close()

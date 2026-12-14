@@ -1,20 +1,25 @@
 [project]
 name = "sae-3d-gallery-search"
 version = "0.1.0"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.15"
 dependencies = [
+    "chromadb",
     "fastapi>=0.141.1",
     "uvicorn",
     "pydantic>=2.0",
     "pydantic-settings>=2.0",
+    "httpx",
+    "python-multipart",
 ]
 
-[project.optional-dependencies]
+[dependency-groups]
 dev = [
     "pillow>=13.0.0",
+    "httpx2>=2.16.2",
     "pytest",
     "ruff",
 ]
+docs = ["mkdocs-material", "mkdocstrings[python]"]
 
 [build-system]
 requires = [
@@ -30,5 +35,5 @@ py-modules = ["config"]
 where = ["src"]
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
+pythonpath = [".", "src"]
 testpaths = ["tests"]
