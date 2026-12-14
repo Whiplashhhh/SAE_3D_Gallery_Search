@@ -9,11 +9,11 @@ import os
 import zipfile
 from typing import Final
 
+EXTENSIONS_MODELES: Final[tuple[str, ...]] = (".glb", ".gltf", ".stl", ".obj", ".fbx")
+"""Formats 3D que le script Blender sait importer : ils dépendent du code, pas de la machine."""
+
 
 class FileHandler :
-
-    __valid_extensions: Final[tuple[str, ...]] = (".glb", ".gltf", ".stl", ".obj", ".fbx") # TODO: Mettre dans .env
-
 
     @staticmethod
     def extract_files(folder_path: str) -> list[str] :
@@ -23,7 +23,7 @@ class FileHandler :
 
         for root, _, files in os.walk(folder_path) :
             for file in files :
-                if file.lower().endswith(FileHandler.__valid_extensions) :
+                if file.lower().endswith(EXTENSIONS_MODELES) :
                     valid_files.append(os.path.join(root, file))
 
         return valid_files
