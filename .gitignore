@@ -8,7 +8,8 @@
 # Donnees et artefacts d'execution
 backend/data/
 donnees/chroma/
-donnees/modeles/
+donnees/modeles/maison_low_poly/
+donnees/modeles/tonneau_bois/
 donnees/rendus/
 donnees/fiches/
 donnees/journal/
