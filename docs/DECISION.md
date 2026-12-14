@@ -161,3 +161,33 @@ Pour chacune : **ce qu'on a choisi** et **pourquoi**.
 ### D26. Pas de doublon dans les couleurs dominantes
 - **Choix** : comme pour les mots-clés, une couleur ne peut apparaître qu'une fois.
 - **Pourquoi** : les doublons fausseraient les filtres du lot C.
+
+---
+
+## 10-11-2026 — Lot A : prises de vue
+
+### D30. Deux vues diagonales au lieu de six vues de face
+- **Choix** : par défaut, le modèle est rendu sous 2 vues diagonales (`VUES_DIAGONALES_2`
+  dans `rendu/vues.py`) : `avant_droite_haut` (azimut 45°) et `arriere_gauche_haut`
+  (azimut 225°), toutes deux à ~35,26° d'élévation. Les 6 vues face, droite, arrière,
+  gauche, haut, bas du README ne sont plus utilisées, et l'orchestrateur ne lit pas
+  `NB_VUES` (il rend 2 ou 4 vues).
+- **Pourquoi** : à cette élévation, la caméra vise un coin de la boîte englobante depuis le
+  coin opposé et voit trois faces d'un coup. Deux coins opposés montrent donc les six faces
+  avec trois fois moins d'images à rendre et à décrire par le VLM. Pas de vue de dessous :
+  les modèles sont souvent des scènes posées au sol, et le dessous n'apporte rien.
+
+---
+
+## 09-12-2026 — Lot A : régénération
+
+### D31. Parcours « 2 vues, puis 4 si besoin »
+- **Choix** : on décrit d'abord le modèle avec 2 vues. Si la description ne convient pas à
+  l'utilisateur, on lui propose de la refaire avec 4 vues (`VUES_DIAGONALES_4`) : seules les
+  2 vues manquantes sont rendues, puis le manifeste est réécrit avec le même `id_modele`
+  (`rendu/regeneration.py`). La génération de la description et la façon de poser la
+  question sont passées en paramètres.
+- **Pourquoi** : 2 vues suffisent pour la plupart des modèles, et c'est deux fois moins
+  d'appels au VLM. Les 4 vues ne coûtent que pour les modèles qui en ont besoin, et les 2
+  vues déjà faites ne sont pas refaites. Les paramètres gardent le Lot A indépendant du
+  Lot B (D6) et laissent ouvert l'endroit où poser la question (terminal ou interface).
