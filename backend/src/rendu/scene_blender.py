@@ -131,17 +131,26 @@ def _images_en_amont(prise, deja_vus: set) -> list:
     return images
 
 
+ENTREES_COULEUR: dict[str, str] = {
+    "BSDF_PRINCIPLED": "Base Color",
+    "BSDF_DIFFUSE": "Color",
+    "EMISSION": "Color",
+}
+"""Noeud de shader -> entrée qui porte sa couleur. Emission couvre les glTF « unlit »"""
+
+
 def a_des_textures(maillages: list) -> bool:
-    """Vrai si au moins un matériau tire sa couleur de base d'une image disponible."""
+    """Vrai si au moins un matériau tire sa couleur d'une image disponible."""
     for obj in maillages:
         for materiau in obj.data.materials:
             if not materiau or not materiau.use_nodes:
                 continue
-            # Recherche par type : les importeurs ne nomment pas tous le nœud "Principled BSDF"
-            for bsdf in materiau.node_tree.nodes:
-                if bsdf.type != "BSDF_PRINCIPLED":
+            # Recherche par type : les importeurs ne nomment pas tous leurs nœuds pareil
+            for noeud in materiau.node_tree.nodes:
+                entree = ENTREES_COULEUR.get(noeud.type)
+                if entree is None:
                     continue
-                images = _images_en_amont(bsdf.inputs["Base Color"], set())
+                images = _images_en_amont(noeud.inputs[entree], set())
                 if any(_image_disponible(image) for image in images):
                     return True
     return False
