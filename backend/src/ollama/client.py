@@ -12,6 +12,12 @@ class OllamaErreur(RuntimeError):
     """Exception métier levée quand Ollama ne répond pas correctement."""
 
 
+class ReponseVide(OllamaErreur):
+    """Ollama a répondu sans texte, par exemple quand la réflexion du modèle a épuisé
+    le contexte (done_reason=length). Contrairement à une panne réseau, redemander
+    peut suffire : c'est à l'appelant de relancer."""
+
+
 class ClientOllama:
     """Client HTTP minimal pour les opérations Ollama utilisées par l'API."""
 
@@ -22,12 +28,17 @@ class ClientOllama:
         timeout_s: float = 10,
         tentatives: int = 3,
         http_client: httpx.Client | None = None,
+        num_ctx: int | None = None,
     ):
-        """Mémorise l'URL du serveur, le modèle d'embedding et le délai maximal."""
+        """Mémorise l'URL du serveur, le modèle d'embedding et le délai maximal.
+
+        num_ctx : taille du contexte des appels de chat ; None garde celle du serveur.
+        """
         self.base_url = base_url.rstrip("/")
         self.modele_embedding = modele_embedding
         self.timeout_s = float(timeout_s)
         self.tentatives = max(1, int(tentatives))
+        self.num_ctx = num_ctx
         self._client = http_client or httpx.Client()
 
     def __enter__(self) -> Self:
@@ -104,7 +115,8 @@ class ClientOllama:
         Les images (octets bruts) sont encodées en base64 et jointes au dernier
         message, comme l'attend Ollama. La validation du texte reste au lot
         appelant (D28).
-        throw OllamaErreur si la requête échoue ou si la réponse n'a pas de texte.
+        throw OllamaErreur si la requête échoue.
+        throw ReponseVide si la réponse n'a pas de texte.
         """
         messages = [dict(message) for message in messages]
         if images:
@@ -114,6 +126,8 @@ class ClientOllama:
             "messages": messages,
             "stream": False,
         }
+        if self.num_ctx is not None:
+            payload["options"] = {"num_ctx": self.num_ctx}
         if schema is not None:
             if hasattr(schema, "model_json_schema"):
                 payload["format"] = schema.model_json_schema()
@@ -123,7 +137,10 @@ class ClientOllama:
         message = reponse.get("message")
         texte = message.get("content") if isinstance(message, dict) else None
         if not isinstance(texte, str) or not texte.strip():
-            raise OllamaErreur("Réponse Ollama /api/chat invalide : texte absent.")
+            raise ReponseVide(
+                f"Réponse Ollama /api/chat invalide : texte absent "
+                f"(done_reason={reponse.get('done_reason')})."
+            )
         return texte
 
     def est_joignable(self) -> bool:

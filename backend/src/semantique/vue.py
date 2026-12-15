@@ -5,7 +5,7 @@ Description d'une seule vue PNG par le VLM (Lot B)
 
 Le client Ollama s'occupe du réseau et de ses propres tentatives.
 Ici, on vérifie seulement que la réponse respecte SortieVueVlm, et on
-redemande au VLM si ce n'est pas le cas
+redemande au VLM si ce n'est pas le cas ou si elle est vide
 """
 
 from pathlib import Path
@@ -14,7 +14,7 @@ from pydantic import ValidationError
 
 from config import Config, obtenir_config
 from contrats import journaliser
-from ollama.client import ClientOllama
+from ollama.client import ClientOllama, ReponseVide
 from semantique.modeles import SortieVueVlm
 
 PROMPT_VUE = (Path(__file__).parent / "prompts" / "vue.md").read_text(encoding="utf-8")
@@ -22,6 +22,11 @@ PROMPT_VUE = (Path(__file__).parent / "prompts" / "vue.md").read_text(encoding="
 
 class DescriptionImpossible(Exception):
     """Le VLM n'a donné aucune réponse valide après toutes les tentatives."""
+
+
+def motif_refus(erreur: Exception) -> str:
+    """Pourquoi une réponse de modèle est refusée, pour le journal."""
+    return f"réponse vide : {erreur}" if isinstance(erreur, ReponseVide) else "hors format"
 
 
 def decrire_vue(
@@ -44,21 +49,21 @@ def decrire_vue(
     ]
 
     for tentative in range(1, config.ollama_tentatives + 1):
-        texte = client.chat(
-            config.modele_vlm,
-            messages,
-            schema=SortieVueVlm.model_json_schema(),
-            images=[chemin_png.read_bytes()],
-        )
         try:
+            texte = client.chat(
+                config.modele_vlm,
+                messages,
+                schema=SortieVueVlm.model_json_schema(),
+                images=[chemin_png.read_bytes()],
+            )
             return SortieVueVlm.model_validate_json(texte)
-        except ValidationError:
-            # Réponse hors format : on redemande
+        except (ValidationError, ReponseVide) as erreur:
+            # Réponse vide ou hors format : on redemande
             journaliser(
                 config.chemin_journal,
                 "B",
                 "sortie_vlm_invalide_relance",
-                f"{chemin_png.name} : réponse refusée (tentative {tentative})",
+                f"{chemin_png.name} : réponse refusée, {motif_refus(erreur)} (tentative {tentative})",
                 niveau="avertissement",
                 id_modele=id_modele,
             )

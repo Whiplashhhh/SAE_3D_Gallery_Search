@@ -9,6 +9,7 @@ import pytest
 
 from config import Config
 from contrats import lire_journal
+from ollama.client import ReponseVide
 from semantique import DescriptionImpossible, decrire_vue
 
 VALIDE = json.dumps({
@@ -29,7 +30,10 @@ class FauxClient:
 
     def chat(self, modele, messages, schema=None, images=None):
         self.appels.append({"modele": modele, "schema": schema, "images": images})
-        return self.reponses.pop(0)
+        reponse = self.reponses.pop(0)
+        if isinstance(reponse, Exception):
+            raise reponse
+        return reponse
 
 
 @pytest.fixture
@@ -77,3 +81,13 @@ def test_echec_apres_toutes_les_tentatives(config, png):
     journal = lire_journal(config.chemin_journal)
     assert journal[-1].evenement == "description_vue_abandonnee"
     assert journal[-1].niveau == "erreur"
+
+
+def test_reponse_vide_puis_valide(config, png):
+    # Une réponse vide (contexte épuisé par la réflexion) est relancée, pas fatale
+    client = FauxClient(ReponseVide("texte absent (done_reason=length)"), VALIDE)
+    decrire_vue(png, client, config=config)
+    assert len(client.appels) == 2
+    journal = lire_journal(config.chemin_journal)
+    assert [e.evenement for e in journal] == ["sortie_vlm_invalide_relance"]
+    assert "vide" in journal[0].message

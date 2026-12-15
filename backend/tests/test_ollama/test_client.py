@@ -1,7 +1,7 @@
 import httpx
 import pytest
 
-from src.ollama.client import ClientOllama, OllamaErreur
+from src.ollama.client import ClientOllama, OllamaErreur, ReponseVide
 
 
 def test_embed_repond_avec_vecteur_valide():
@@ -125,3 +125,36 @@ def test_embed_epuise_les_tentatives_et_leve_exception_metier():
         client.embed("bonjour")
     assert appels["count"] == 3
     client._client.close()
+
+
+def test_chat_reponse_vide_donne_la_raison_d_arret():
+    # Cas réel : un modèle qui réfléchit épuise le contexte avant d'écrire sa réponse
+    reponse = {"message": {"content": "", "thinking": "..."}, "done_reason": "length"}
+    client = client_chat(lambda request: httpx.Response(200, json=reponse))
+    with pytest.raises(ReponseVide, match="length"):
+        client.chat("qwen3-vl:8b", [{"role": "user", "content": "bonjour"}])
+    client._client.close()
+
+
+def test_chat_envoie_num_ctx_quand_il_est_configure():
+    import json
+
+    recus = []
+
+    def gestionnaire(request: httpx.Request) -> httpx.Response:
+        recus.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(200, json={"message": {"content": "ok"}})
+
+    avec = ClientOllama(
+        "http://localhost:11434", "embeddinggemma", num_ctx=8192,
+        http_client=httpx.Client(transport=httpx.MockTransport(gestionnaire)),
+    )
+    avec.chat("llama3.1", [{"role": "user", "content": "bonjour"}])
+    sans = client_chat(gestionnaire)
+    sans.chat("llama3.1", [{"role": "user", "content": "bonjour"}])
+
+    assert recus[0]["options"] == {"num_ctx": 8192}
+    # Sans réglage, le serveur garde sa taille de contexte par défaut
+    assert "options" not in recus[1]
+    avec._client.close()
+    sans._client.close()
