@@ -26,11 +26,16 @@ Les seeds fournis sont des fiches sémantiques sans fichier source 3D; leur aper
 
 ## Ajouter un modèle
 
-Dans **Ajouter un modèle**, choisissez ou déposez un fichier `.obj`, `.gltf` ou `.stl` de 50 Mo
-maximum. Un aperçu local permet de vérifier le fichier avant l'envoi.
+Dans **Ajouter un modèle**, choisissez plusieurs fichiers, un dossier complet ou une archive `.zip`.
+Les modèles `.obj`, `.gltf`, `.glb`, `.stl` et `.fbx` sont pris en charge; les ressources
+associées (comme `.mtl`, `.bin` et les textures) sont conservées avec leur arborescence. Chaque ZIP
+est vérifié et chaque modèle 3D trouvé est importé séparément. La limite est de 50 Mo par fichier
+et 200 Mo par lot. Une roue de chargement s'affiche pendant la vérification et l'envoi.
 
-L'envoi sauvegarde le fichier, mais ne génère pas encore ses vues ou sa fiche sémantique. Le modèle
-ne sera pas dans les résultats avant son traitement par les Lots A et B puis son indexation.
+L'envoi vérifie les extensions, la taille et l'intégrité des archives, puis sauvegarde les fichiers.
+Il ne valide pas encore la géométrie avec Blender et ne génère pas les vues ou fiches sémantiques.
+Le modèle ne sera pas dans les résultats avant son traitement par les Lots A et B puis son
+indexation.
 
 ## Vérifier les services
 

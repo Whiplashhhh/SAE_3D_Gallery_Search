@@ -12,7 +12,8 @@ Le frontend utilise principalement ces routes, préfixées par `/api` :
 | `GET` | `/modeles/{id}` | Renvoie le détail d'une fiche, les descriptions par vue et les divergences. |
 | `GET` | `/modeles/{id}/fichier` | Renvoie le fichier 3D si disponible. |
 | `DELETE` | `/modeles/{id}` | Supprime la fiche et ses entrées associées. |
-| `POST` | `/models/upload` | Sauvegarde un fichier `.obj`, `.gltf` ou `.stl` (50 Mo maximum); ne le rend pas recherchable. |
+| `POST` | `/models/upload` | Sauvegarde un modèle `.obj`, `.gltf`, `.glb`, `.stl` ou `.fbx` (50 Mo maximum); ne le rend pas recherchable. |
+| `POST` | `/models/uploads` | Importe plusieurs modèles/ressources ou des ZIP (50 Mo par fichier, 200 Mo par lot); chaque modèle trouvé est retourné séparément et reste en attente du pipeline A/B. |
 | `GET` | `/sante` | Indique l'état d'Ollama et les compteurs du catalogue et de ChromaDB. |
 | `GET` | `/stats` | Renvoie les compteurs du catalogue et de la collection. |
 

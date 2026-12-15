@@ -134,6 +134,26 @@ def test_unzip_folder_fichier_absent(tmp_path):
     assert FileHandler.unzip_folder(os.path.join(str(tmp_path), "absent.zip")) is None
 
 
+def test_unzip_folder_refuse_une_traversee_de_dossier(tmp_path):
+    archive = _creer_zip(
+        os.path.join(str(tmp_path), "malveillant.zip"),
+        {"../hors_archive.obj": b"ne pas extraire"},
+    )
+
+    assert FileHandler.unzip_folder(archive) is None
+    assert not (tmp_path / "hors_archive.obj").exists()
+
+
+def test_unzip_folder_refuse_une_archive_trop_volumineuse(tmp_path, monkeypatch):
+    archive = _creer_zip(
+        os.path.join(str(tmp_path), "grande.zip"),
+        {"modele.obj": b"12345"},
+    )
+    monkeypatch.setattr("rendu.FileHandler.TAILLE_MAX_DECOMPRESSEE", 4)
+
+    assert FileHandler.unzip_folder(archive) is None
+
+
 # unzip_all
 
 def test_unzip_all_dezippe_toutes_les_archives_triees(tmp_path):

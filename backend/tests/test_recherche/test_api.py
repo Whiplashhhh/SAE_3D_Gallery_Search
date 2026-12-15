@@ -1,4 +1,6 @@
+import io
 import json
+import zipfile
 from collections.abc import Iterator
 from copy import deepcopy
 from pathlib import Path
@@ -160,3 +162,80 @@ def test_api_post_recherche_filtre_par_categorie(client: TestClient):
     donnees = response.json()
     assert donnees["nb_total"] == 1
     assert [resultat["id"] for resultat in donnees["resultats"]] == [ID_CHAISE]
+
+
+def test_api_importe_plusieurs_modeles_et_leurs_fichiers_associes(client: TestClient):
+    response = client.post(
+        "/api/models/uploads",
+        files=[
+            ("fichiers", ("atelier/chaise.obj", b"v 0 0 0", "application/octet-stream")),
+            ("fichiers", ("atelier/chaise.mtl", b"newmtl bois", "text/plain")),
+            ("fichiers", ("atelier/maison.stl", b"solid maison", "application/octet-stream")),
+        ],
+    )
+
+    assert response.status_code == 201
+    modeles = response.json()
+    assert [modele["nom"] for modele in modeles] == ["chaise", "maison"]
+    lot = modeles[0]["metadonnees"]["lot_import"]
+    assert all(modele["metadonnees"]["lot_import"] == lot for modele in modeles)
+    dossier_lot = client.app.state.models_dir / lot
+    assert (dossier_lot / "atelier" / "chaise.obj").read_bytes() == b"v 0 0 0"
+    assert (dossier_lot / "atelier" / "chaise.mtl").read_bytes() == b"newmtl bois"
+
+
+def test_api_importe_chaque_modele_d_un_zip(client: TestClient):
+    contenu_zip = io.BytesIO()
+    with zipfile.ZipFile(contenu_zip, "w") as archive:
+        archive.writestr("maison/maison.gltf", b'{"asset":{"version":"2.0"}}')
+        archive.writestr("maison/scene.bin", b"geometrie")
+        archive.writestr("voiture/voiture.obj", b"v 0 0 0")
+
+    response = client.post(
+        "/api/models/uploads",
+        files=[
+            ("fichiers", ("lot.zip", contenu_zip.getvalue(), "application/zip")),
+        ],
+    )
+
+    assert response.status_code == 201
+    modeles = response.json()
+    assert [modele["nom"] for modele in modeles] == ["maison", "voiture"]
+    lot = modeles[0]["metadonnees"]["lot_import"]
+    dossier_lot = client.app.state.models_dir / lot
+    assert (dossier_lot / "lot" / "maison" / "scene.bin").read_bytes() == b"geometrie"
+
+
+def test_api_refuse_un_lot_sans_modele_3d(client: TestClient):
+    response = client.post(
+        "/api/models/uploads",
+        files=[("fichiers", ("notes.txt", b"pas un modele", "text/plain"))],
+    )
+
+    assert response.status_code == 400
+    assert list(client.app.state.models_dir.iterdir()) == []
+
+
+def test_api_refuse_un_zip_invalide_sans_ecrire_de_fichier(client: TestClient):
+    response = client.post(
+        "/api/models/uploads",
+        files=[("fichiers", ("modele.zip", b"ceci n'est pas un zip", "application/zip"))],
+    )
+
+    assert response.status_code == 400
+    assert list(client.app.state.models_dir.iterdir()) == []
+
+
+def test_api_refuse_une_archive_qui_tente_de_sortir_du_dossier(client: TestClient):
+    contenu_zip = io.BytesIO()
+    with zipfile.ZipFile(contenu_zip, "w") as archive:
+        archive.writestr("../hors_archive.obj", b"ne pas extraire")
+
+    response = client.post(
+        "/api/models/uploads",
+        files=[("fichiers", ("lot.zip", contenu_zip.getvalue(), "application/zip"))],
+    )
+
+    assert response.status_code == 400
+    assert not (client.app.state.models_dir.parent / "hors_archive.obj").exists()
+    assert list(client.app.state.models_dir.iterdir()) == []
