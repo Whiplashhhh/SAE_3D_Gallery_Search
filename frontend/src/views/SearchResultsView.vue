@@ -108,10 +108,11 @@ async function removeModel(model: GalleryModel) {
           <input v-model="query" type="search" aria-label="Modifier la recherche" />
           <select v-model="categorie" aria-label="Filtrer par catégorie">
             <option value="">Toutes les catégories</option>
-            <option value="architecture">Architecture</option>
+            <option value="habitat">Habitat</option>
             <option value="mobilier">Mobilier</option>
             <option value="nature">Nature</option>
             <option value="vehicule">Véhicule</option>
+            <option value="arme">Arme</option>
           </select>
           <button type="submit">Rechercher</button>
         </form>
