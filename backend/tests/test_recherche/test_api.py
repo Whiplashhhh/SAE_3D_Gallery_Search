@@ -29,24 +29,33 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
     fiches_dir.mkdir()
     fiche_chaise = json.loads(FICHE_CHAISE.read_text(encoding="utf-8"))
     fiches = [
-        (deepcopy(fiche_chaise), ID_CHAISE, "Chaise de bureau", [1.0, 0.0, 0.0]),
+        (
+            deepcopy(fiche_chaise),
+            ID_CHAISE,
+            "Chaise de bureau",
+            "mobilier",
+            [1.0, 0.0, 0.0],
+        ),
         (
             deepcopy(fiche_chaise),
             "b4e2d6f8a1c30579",
             "Maison de campagne",
+            "architecture",
             [0.0, 1.0, 0.0],
         ),
         (
             deepcopy(fiche_chaise),
             "c5f3e7a9b2d41680",
             "Voiture compacte",
+            "vehicule",
             [0.6, 0.8, 0.0],
         ),
     ]
 
-    for donnees, identifiant, titre, vecteur in fiches:
+    for donnees, identifiant, titre, categorie, vecteur in fiches:
         donnees["id_modele"] = identifiant
         donnees["titre"] = titre
+        donnees["categorie"] = categorie
         donnees["embedding"]["vecteur"] = vecteur
         (fiches_dir / f"{identifiant}.json").write_text(
             json.dumps(donnees),
@@ -139,3 +148,15 @@ def test_api_post_recherche_limite_la_taille_de_l_extrait(client: TestClient):
     assert len(extrait) <= 200
     assert extrait.startswith("description pertinente")
     assert extrait.endswith("…")
+
+
+def test_api_post_recherche_filtre_par_categorie(client: TestClient):
+    response = client.post(
+        "/api/recherche",
+        json={"texte": "modele", "top_k": 10, "categorie": "mobilier"},
+    )
+
+    assert response.status_code == 200
+    donnees = response.json()
+    assert donnees["nb_total"] == 1
+    assert [resultat["id"] for resultat in donnees["resultats"]] == [ID_CHAISE]
