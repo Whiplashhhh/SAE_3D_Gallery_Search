@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any, Self
 
 import httpx
@@ -10,6 +11,52 @@ import httpx
 
 class OllamaErreur(RuntimeError):
     """Exception métier levée quand Ollama ne répond pas correctement."""
+
+
+@dataclass(frozen=True)
+class StatistiquesTokens:
+    """Compteurs exacts renvoyés par Ollama pour un appel."""
+
+    entree: int | None
+    sortie: int | None
+
+    @property
+    def total(self) -> int | None:
+        if self.entree is None or self.sortie is None:
+            return None
+        return self.entree + self.sortie
+
+
+@dataclass
+class AccumulateurTokens:
+    """Additionne les compteurs d'appels et invalide le total s'il en manque."""
+
+    appels: int = 0
+    entree: int = 0
+    sortie: int = 0
+    complet: bool = True
+
+    def ajouter(self, statistiques: StatistiquesTokens) -> None:
+        self.appels += 1
+        if statistiques.entree is None or statistiques.sortie is None:
+            self.complet = False
+            return
+        self.entree += statistiques.entree
+        self.sortie += statistiques.sortie
+
+    def resultat(self) -> StatistiquesTokens | None:
+        if not self.appels:
+            return None
+        if not self.complet:
+            return StatistiquesTokens(None, None)
+        return StatistiquesTokens(self.entree, self.sortie)
+
+
+def _compteur(reponse: dict[str, Any], cle: str) -> int | None:
+    valeur = reponse.get(cle)
+    if type(valeur) is int and valeur >= 0:
+        return valeur
+    return None
 
 
 class ClientOllama:
@@ -37,7 +84,9 @@ class ClientOllama:
         self._client.close()
         return False
 
-    def _requete_json(self, methode: str, chemin: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _requete_json(
+        self, methode: str, chemin: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         """Effectue une requête avec relance automatique en cas d'échec temporaire."""
         dernier_erreur: Exception | None = None
         for essai in range(1, self.tentatives + 1):
@@ -59,7 +108,15 @@ class ClientOllama:
         ) from dernier_erreur
 
     def embed(self, textes: str | Sequence[str]) -> list[float] | list[list[float]]:
-        """Demande des embeddings à Ollama et valide leur structure.
+        """Demande des embeddings à Ollama et valide leur structure."""
+        vecteur, _ = self.embed_avec_statistiques(textes)
+        return vecteur
+
+    def embed_avec_statistiques(
+        self,
+        textes: str | Sequence[str],
+    ) -> tuple[list[float] | list[list[float]], StatistiquesTokens]:
+        """Retourne les embeddings et le compteur de tokens d'entrée d'Ollama.
 
         La méthode accepte un texte unique ou une suite de textes. Une seule
         chaîne renvoie un vecteur simple ; plusieurs entrées renvoient une liste
@@ -73,24 +130,32 @@ class ClientOllama:
             donnees = list(textes)
             mode_unique = False
 
-        payload = {"model": self.modele_embedding, "input": donnees if not mode_unique else donnees[0]}
+        payload = {
+            "model": self.modele_embedding,
+            "input": donnees if not mode_unique else donnees[0],
+        }
         reponse = self._requete_json("POST", "/api/embed", payload)
         embeddings = reponse.get("embeddings")
         if not isinstance(embeddings, list) or not embeddings:
-            raise OllamaErreur("Réponse Ollama /api/embed invalide : embeddings absent.")
+            raise OllamaErreur(
+                "Réponse Ollama /api/embed invalide : embeddings absent."
+            )
+        statistiques = StatistiquesTokens(_compteur(reponse, "prompt_eval_count"), 0)
 
         if mode_unique:
             vecteur = embeddings[0]
             if not isinstance(vecteur, list) or not vecteur:
                 raise OllamaErreur("Réponse Ollama /api/embed invalide : vecteur vide.")
-            return [float(valeur) for valeur in vecteur]
+            return [float(valeur) for valeur in vecteur], statistiques
 
         resultat: list[list[float]] = []
         for vecteur in embeddings:
             if not isinstance(vecteur, list) or not vecteur:
-                raise OllamaErreur("Réponse Ollama /api/embed invalide : un vecteur est vide.")
+                raise OllamaErreur(
+                    "Réponse Ollama /api/embed invalide : un vecteur est vide."
+                )
             resultat.append([float(valeur) for valeur in vecteur])
-        return resultat
+        return resultat, statistiques
 
     def chat(
         self,
@@ -106,9 +171,22 @@ class ClientOllama:
         appelant (D28).
         throw OllamaErreur si la requête échoue ou si la réponse n'a pas de texte.
         """
+        texte, _ = self.chat_avec_statistiques(modele, messages, schema, images)
+        return texte
+
+    def chat_avec_statistiques(
+        self,
+        modele: str,
+        messages: Sequence[dict[str, Any]],
+        schema: Any | None = None,
+        images: Sequence[bytes] | None = None,
+    ) -> tuple[str, StatistiquesTokens]:
+        """Envoie un chat et retourne le texte avec les compteurs d'entrée/sortie."""
         messages = [dict(message) for message in messages]
         if images:
-            messages[-1]["images"] = [base64.b64encode(image).decode("ascii") for image in images]
+            messages[-1]["images"] = [
+                base64.b64encode(image).decode("ascii") for image in images
+            ]
         payload: dict[str, Any] = {
             "model": modele,
             "messages": messages,
@@ -124,12 +202,18 @@ class ClientOllama:
         texte = message.get("content") if isinstance(message, dict) else None
         if not isinstance(texte, str) or not texte.strip():
             raise OllamaErreur("Réponse Ollama /api/chat invalide : texte absent.")
-        return texte
+        statistiques = StatistiquesTokens(
+            _compteur(reponse, "prompt_eval_count"),
+            _compteur(reponse, "eval_count"),
+        )
+        return texte, statistiques
 
     def est_joignable(self) -> bool:
         """Indique si l'endpoint Ollama répond avec un statut HTTP de succès."""
         try:
-            reponse = self._client.get(f"{self.base_url}/api/tags", timeout=self.timeout_s)
+            reponse = self._client.get(
+                f"{self.base_url}/api/tags", timeout=self.timeout_s
+            )
             return reponse.is_success
         except httpx.HTTPError:
             return False

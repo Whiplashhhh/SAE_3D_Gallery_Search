@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { getImportation, type ImportationProgression } from '../services/galleryApi'
 import './IndexationDetailView.css'
@@ -8,28 +8,60 @@ const route = useRoute()
 const importation = ref<ImportationProgression | null>(null)
 const loading = ref(true)
 const error = ref('')
+let requestGeneration = 0
+let pollingTimer: number | undefined
 
-async function chargerImportation(id: string) {
-  loading.value = true
+function arreterActualisation() {
+  if (pollingTimer !== undefined) {
+    window.clearTimeout(pollingTimer)
+    pollingTimer = undefined
+  }
+}
+
+async function chargerImportation(id: string, generation: number) {
   error.value = ''
   try {
-    importation.value = await getImportation(id)
+    const resultat = await getImportation(id)
+    if (generation !== requestGeneration) return
+    importation.value = resultat
+    if (resultat.statut === 'en_attente_traitement' || resultat.statut === 'en_cours') {
+      pollingTimer = window.setTimeout(() => {
+        void chargerImportation(id, generation)
+      }, 2500)
+    } else {
+      arreterActualisation()
+    }
   } catch (cause) {
-    importation.value = null
+    if (generation !== requestGeneration) return
     error.value =
       cause instanceof Error ? cause.message : 'Impossible de charger cette importation.'
   } finally {
-    loading.value = false
+    if (generation === requestGeneration) loading.value = false
   }
 }
 
 watch(
   () => route.params.id,
   (id) => {
-    if (typeof id === 'string') void chargerImportation(id)
+    requestGeneration += 1
+    arreterActualisation()
+    importation.value = null
+    error.value = ''
+    loading.value = true
+    if (typeof id === 'string') void chargerImportation(id, requestGeneration)
   },
   { immediate: true },
 )
+
+onBeforeUnmount(() => {
+  requestGeneration += 1
+  arreterActualisation()
+})
+
+function formaterDuree(dureeMs: number) {
+  if (dureeMs < 1000) return `${dureeMs} ms`
+  return `${(dureeMs / 1000).toLocaleString('fr-FR', { maximumFractionDigits: 2 })} s`
+}
 </script>
 
 <template>
@@ -54,17 +86,43 @@ watch(
             <span class="step-indicator" aria-hidden="true">
               {{ etape.statut === 'terminee' ? '✓' : etape.statut === 'en_attente' ? '◷' : '·' }}
             </span>
-            <div>
-              <strong>{{ etape.titre }}</strong>
-              <span>
-                {{
-                  etape.statut === 'terminee'
-                    ? 'Terminé'
-                    : etape.statut === 'en_attente'
-                      ? 'En attente'
-                      : 'À venir'
-                }}
-              </span>
+            <div class="step-content">
+              <div class="step-heading">
+                <strong>{{ etape.titre }}</strong>
+                <span>
+                  {{
+                    etape.statut === 'terminee'
+                      ? 'Terminé'
+                      : etape.statut === 'en_attente'
+                        ? 'En attente'
+                        : etape.statut === 'en_cours'
+                          ? 'En cours'
+                          : etape.statut === 'echec'
+                            ? 'Échec'
+                            : 'À venir'
+                  }}
+                </span>
+              </div>
+              <div class="step-metrics">
+                <span v-if="etape.nombre_modeles_total">
+                  {{ etape.nombre_modeles_termines }}/{{ etape.nombre_modeles_total }} modèle(s)
+                </span>
+                <span v-if="etape.duree_ms !== null">
+                  Temps : {{ formaterDuree(etape.duree_ms) }}
+                </span>
+                <span v-if="etape.tokens_total !== null">
+                  Tokens : {{ etape.tokens_entree }} entrée · {{ etape.tokens_sortie }} sortie ·
+                  {{ etape.tokens_total }} total
+                </span>
+                <span
+                  v-else-if="etape.id === 'lot-a' || etape.id === 'lot-c' || etape.id === 'import'"
+                >
+                  Pas d’appel IA
+                </span>
+                <span v-else-if="etape.statut === 'terminee' || etape.statut === 'echec'">
+                  Compteurs de tokens indisponibles
+                </span>
+              </div>
             </div>
           </li>
         </ol>

@@ -6,6 +6,7 @@ import shutil
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
+from time import perf_counter
 from typing import Annotated
 from uuid import uuid4
 
@@ -30,6 +31,7 @@ from .chargeur_fiches import ChargeurFiches
 from .service_chroma import ServiceChroma
 from .service_indexation import ServiceIndexation
 from .service_recherche import ServiceRecherche
+from .suivi_importation import charger_sources_importees
 
 router = APIRouter(tags=["recherche"])
 logger = logging.getLogger(__name__)
@@ -49,7 +51,20 @@ FORMATS_ASSOCIES_ACCEPTES = {
     ".exr",
     ".webp",
 }
-FORMATS_IMPORT_ACCEPTES = FORMATS_MODELES_ACCEPTES | FORMATS_ASSOCIES_ACCEPTES | {".zip"}
+FORMATS_IMPORT_ACCEPTES = (
+    FORMATS_MODELES_ACCEPTES | FORMATS_ASSOCIES_ACCEPTES | {".zip"}
+)
+
+
+def _sources_importees(models_dir: Path) -> dict[str, dict[str, str | None]]:
+    try:
+        return charger_sources_importees(models_dir)
+    except (OSError, ValueError):
+        logger.exception("Impossible de charger les fichiers source des modèles.")
+        raise HTTPException(
+            status_code=500,
+            detail="Impossible de charger les fichiers source des modèles.",
+        ) from None
 
 
 def get_chroma(request: Request) -> ServiceChroma:
@@ -84,7 +99,7 @@ def trouver_fichier_modele(identifiant: str, models_dir: Path) -> Path | None:
         if fichier.is_file():
             return fichier
 
-    source = _charger_sources_importees(models_dir).get(identifiant)
+    source = _sources_importees(models_dir).get(identifiant)
     if source is None:
         return None
     return _chemin_persistant(models_dir, source["fichier_source"])
@@ -100,37 +115,6 @@ def _chemin_persistant(models_dir: Path, chemin_relatif: str | None) -> Path | N
     if not fichier.is_relative_to(models_dir.resolve()) or not fichier.is_file():
         return None
     return fichier
-
-
-def _charger_sources_importees(models_dir: Path) -> dict[str, dict[str, str | None]]:
-    sources: dict[str, dict[str, str | None]] = {}
-    for chemin in models_dir.glob("import-*/.sources.json"):
-        try:
-            donnees = json.loads(chemin.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            logger.exception("Impossible de lire les sources importées %s", chemin)
-            raise HTTPException(
-                status_code=500,
-                detail="Impossible de charger les fichiers source des modèles.",
-            ) from None
-        if not isinstance(donnees, dict):
-            raise HTTPException(status_code=500, detail="Métadonnées de source invalides.")
-        for identifiant, source in donnees.items():
-            if (
-                not re.fullmatch(r"[0-9a-f]{16}", identifiant)
-                or not isinstance(source, dict)
-                or not isinstance(source.get("date_creation"), str)
-                or not isinstance(source.get("fichier_source"), str)
-                or (
-                    source.get("fichier_archive") is not None
-                    and not isinstance(source.get("fichier_archive"), str)
-                )
-            ):
-                raise HTTPException(status_code=500, detail="Métadonnées de source invalides.")
-            precedente = sources.get(identifiant)
-            if precedente is None or source["date_creation"] > precedente["date_creation"]:
-                sources[identifiant] = source
-    return sources
 
 
 def _identifiant_fichier_modele(fichier: Path) -> str:
@@ -168,7 +152,9 @@ def _chemin_upload(filename: str) -> PurePosixPath:
         or any(part in {".", ".."} for part in chemin.parts)
         or chemin.parts[0].endswith(":")
     ):
-        raise HTTPException(status_code=400, detail="Le chemin d’un fichier importé est invalide.")
+        raise HTTPException(
+            status_code=400, detail="Le chemin d’un fichier importé est invalide."
+        )
     return chemin
 
 
@@ -176,7 +162,9 @@ def _repertoire_imports(models_dir: Path) -> Path:
     return models_dir / ".imports"
 
 
-def _sauvegarder_importation(importation: ImportationProgression, models_dir: Path) -> None:
+def _sauvegarder_importation(
+    importation: ImportationProgression, models_dir: Path
+) -> None:
     repertoire = _repertoire_imports(models_dir)
     repertoire.mkdir(parents=True, exist_ok=True)
     chemin = repertoire / f"{importation.id}.json"
@@ -199,7 +187,9 @@ def _charger_importations(models_dir: Path) -> list[ImportationProgression]:
     for chemin in repertoire.glob("import-*.json"):
         try:
             importations.append(
-                ImportationProgression.model_validate_json(chemin.read_text(encoding="utf-8"))
+                ImportationProgression.model_validate_json(
+                    chemin.read_text(encoding="utf-8")
+                )
             )
         except (OSError, ValueError):
             logger.exception("Impossible de lire l'état d'importation %s", chemin)
@@ -207,7 +197,9 @@ def _charger_importations(models_dir: Path) -> list[ImportationProgression]:
                 status_code=500,
                 detail="Impossible de charger l'état des importations.",
             ) from None
-    return sorted(importations, key=lambda importation: importation.date_creation, reverse=True)
+    return sorted(
+        importations, key=lambda importation: importation.date_creation, reverse=True
+    )
 
 
 def get_indexation(request: Request) -> ServiceIndexation:
@@ -273,12 +265,17 @@ async def upload_model(
 
     contenu = await fichier.read(TAILLE_MAX_MODELE + 1)
     if len(contenu) > TAILLE_MAX_MODELE:
-        raise HTTPException(status_code=413, detail="Le fichier ne doit pas dépasser 50 Mo.")
+        raise HTTPException(
+            status_code=413, detail="Le fichier ne doit pas dépasser 50 Mo."
+        )
 
     identifiant = f"upload-{uuid4().hex}"
     chemin = models_dir / f"{identifiant}{extension}"
     chemin.write_bytes(contenu)
-    nom = Path(nom_original).stem.replace("_", " ").replace("-", " ").strip() or identifiant
+    nom = (
+        Path(nom_original).stem.replace("_", " ").replace("-", " ").strip()
+        or identifiant
+    )
     return ModeleInfo(
         id=identifiant,
         nom=nom,
@@ -303,8 +300,12 @@ async def upload_models(
     if not fichiers:
         raise HTTPException(status_code=400, detail="Sélectionnez au moins un fichier.")
     if len(fichiers) > 250:
-        raise HTTPException(status_code=413, detail="Un import ne peut pas contenir plus de 250 fichiers.")
+        raise HTTPException(
+            status_code=413,
+            detail="Un import ne peut pas contenir plus de 250 fichiers.",
+        )
 
+    debut_importation = perf_counter()
     models_dir.mkdir(parents=True, exist_ok=True)
     taille_lot = 0
     noms_vus: set[str] = set()
@@ -341,7 +342,9 @@ async def upload_models(
                 )
             taille_lot += len(donnees)
             if taille_lot > TAILLE_MAX_IMPORT:
-                raise HTTPException(status_code=413, detail="Un import ne peut pas dépasser 200 Mo.")
+                raise HTTPException(
+                    status_code=413, detail="Un import ne peut pas dépasser 200 Mo."
+                )
 
             destination = contenu.joinpath(*chemin_relatif.parts)
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -384,7 +387,11 @@ async def upload_models(
             fichier = contenu.joinpath(*chemin_posix.parts)
             identifiant = _identifiant_fichier_modele(fichier)
             archive_origine = max(
-                (archive for archive in archives if chemin_posix.is_relative_to(archive[0])),
+                (
+                    archive
+                    for archive in archives
+                    if chemin_posix.is_relative_to(archive[0])
+                ),
                 key=lambda archive: len(archive[0].parts),
                 default=None,
             )
@@ -403,7 +410,10 @@ async def upload_models(
                     id=identifiant,
                     nom=Path(chemin).stem.replace("_", " ").replace("-", " ").strip(),
                     metadonnees={
-                        "nom": Path(chemin).stem.replace("_", " ").replace("-", " ").strip(),
+                        "nom": Path(chemin)
+                        .stem.replace("_", " ")
+                        .replace("-", " ")
+                        .strip(),
                         "categorie": "import",
                         "format_fichier": Path(chemin).suffix[1:].lower(),
                         "fichier_source": chemin,
@@ -422,10 +432,38 @@ async def upload_models(
         nombre_modeles=len(modeles),
         fichiers_modeles=chemins_relatifs,
         etapes=[
-            EtapeImportation(id="import", titre="Fichiers reçus et contrôlés", statut="terminee"),
-            EtapeImportation(id="lot-a", titre="Rendu multi-vues (Lot A)", statut="en_attente"),
-            EtapeImportation(id="lot-b", titre="Descriptions et vectorisation (Lot B)", statut="a_venir"),
-            EtapeImportation(id="lot-c", titre="Ajout au catalogue de recherche (Lot C)", statut="a_venir"),
+            EtapeImportation(
+                id="import",
+                titre="Fichiers reçus et contrôlés",
+                statut="terminee",
+                duree_ms=round((perf_counter() - debut_importation) * 1000),
+                nombre_modeles_termines=len(modeles),
+                nombre_modeles_total=len(sources),
+                modeles_termines=[modele.id for modele in modeles],
+            ),
+            EtapeImportation(
+                id="lot-a", titre="Rendu multi-vues (Lot A)", statut="en_attente"
+            ),
+            EtapeImportation(
+                id="lot-b-vlm",
+                titre="Descriptions des vues (VLM)",
+                statut="a_venir",
+            ),
+            EtapeImportation(
+                id="lot-b-llm",
+                titre="Synthèse des descriptions (LLM)",
+                statut="a_venir",
+            ),
+            EtapeImportation(
+                id="lot-b-embedding",
+                titre="Vectorisation (embedding)",
+                statut="a_venir",
+            ),
+            EtapeImportation(
+                id="lot-c",
+                titre="Ajout au catalogue de recherche (Lot C)",
+                statut="a_venir",
+            ),
         ],
         message="L’import est enregistré. Le traitement par les Lots A et B doit encore être lancé.",
     )
@@ -433,7 +471,9 @@ async def upload_models(
         _sauvegarder_sources_importees(dossier_final, sources)
         _sauvegarder_importation(importation, models_dir)
     except OSError as erreur:
-        logger.exception("Impossible de sauvegarder l'état de l'import %s", identifiant_lot)
+        logger.exception(
+            "Impossible de sauvegarder l'état de l'import %s", identifiant_lot
+        )
         try:
             shutil.rmtree(dossier_final)
         except OSError:
@@ -473,7 +513,7 @@ def list_models(
     models_dir: Annotated[Path, Depends(get_models_dir)],
 ):
     """Retourne les fiches disponibles sous la forme attendue par le frontend."""
-    sources = _charger_sources_importees(models_dir)
+    sources = _sources_importees(models_dir)
     modeles = []
     for fiche in chargeur.charger():
         modele = fiche_info(fiche)
@@ -488,7 +528,9 @@ def list_models(
                     UTC,
                 ).isoformat()
             except OSError:
-                logger.exception("Impossible de lire la date de la fiche %s", chemin_fiche)
+                logger.exception(
+                    "Impossible de lire la date de la fiche %s", chemin_fiche
+                )
                 raise HTTPException(
                     status_code=500,
                     detail="Impossible de charger la date des modèles.",
@@ -554,7 +596,7 @@ def telecharger_modele(
     if chargeur.obtenir(id) is None:
         raise HTTPException(status_code=404, detail="modèle introuvable")
 
-    source = _charger_sources_importees(models_dir).get(id)
+    source = _sources_importees(models_dir).get(id)
     if source is not None and source["fichier_archive"] is not None:
         archive = _chemin_persistant(models_dir, source["fichier_archive"])
         if archive is not None:

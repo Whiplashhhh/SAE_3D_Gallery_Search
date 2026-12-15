@@ -39,13 +39,19 @@ interface ApiModelDetail extends ApiModelInfo {
 export interface ImportationEtape {
   id: string
   titre: string
-  statut: 'terminee' | 'en_attente' | 'a_venir'
+  statut: 'terminee' | 'en_attente' | 'a_venir' | 'en_cours' | 'echec'
+  duree_ms: number | null
+  tokens_entree: number | null
+  tokens_sortie: number | null
+  tokens_total: number | null
+  nombre_modeles_termines: number
+  nombre_modeles_total: number
 }
 
 export interface ImportationProgression {
   id: string
   date_creation: string
-  statut: 'en_attente_traitement'
+  statut: 'en_attente_traitement' | 'en_cours' | 'terminee' | 'echec'
   nombre_modeles: number
   fichiers_modeles: string[]
   etapes: ImportationEtape[]

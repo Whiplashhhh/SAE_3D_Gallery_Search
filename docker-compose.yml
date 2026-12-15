@@ -37,6 +37,12 @@ services:
       MODELE_EMBEDDING: ${MODELE_EMBEDDING:-embeddinggemma}
       DIMENSION_EMBEDDING: ${DIMENSION_EMBEDDING:-768}
       OLLAMA_TIMEOUT_S: ${OLLAMA_TIMEOUT_S:-180}
+      BLENDER_BIN: blender
+      DOSSIER_MODELES: /app/data/models
+      DOSSIER_RENDUS: /app/data/rendus
+      DOSSIER_FICHES: /app/data/fiches
+      CHEMIN_CHROMA: /app/data/vector_store
+      CHEMIN_JOURNAL: /app/data/journal/indexation.jsonl
     volumes:
       - backend-data:/app/data
     depends_on:

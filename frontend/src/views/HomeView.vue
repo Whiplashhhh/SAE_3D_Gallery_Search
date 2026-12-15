@@ -16,6 +16,16 @@ const error = ref('')
 const importations = ref<ImportationProgression[]>([])
 const importationsError = ref('')
 
+function libelleStatutImportation(statut: ImportationProgression['statut']) {
+  const libelles: Record<ImportationProgression['statut'], string> = {
+    en_attente_traitement: 'En attente',
+    en_cours: 'Indexation en cours',
+    terminee: 'Terminée',
+    echec: 'Échec',
+  }
+  return libelles[statut]
+}
+
 onMounted(async () => {
   // La page d'accueil n'affiche qu'un aperçu ; le catalogue complet reste accessible via la recherche.
   try {
@@ -102,7 +112,9 @@ function search() {
             <strong>{{ importation.nombre_modeles }} modèle(s) importé(s)</strong>
             <p>{{ importation.message }}</p>
           </div>
-          <span class="importation-status">En attente du Lot A/B</span>
+          <span class="importation-status" :class="`status-${importation.statut}`">
+            {{ libelleStatutImportation(importation.statut) }}
+          </span>
           <span class="importation-card-link">Voir le détail →</span>
         </RouterLink>
       </div>

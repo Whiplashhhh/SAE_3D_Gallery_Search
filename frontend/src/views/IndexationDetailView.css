@@ -89,14 +89,39 @@
   color: #536cdb;
 }
 
-.indexation-steps li > div {
-  display: flex;
-  flex: 1;
-  justify-content: space-between;
-  gap: 14px;
+.step-en_cours {
+  color: #30374a;
 }
 
-.indexation-steps li > div span {
+.step-en_cours .step-indicator {
+  border-color: #536cdb;
+  color: #536cdb;
+}
+
+.step-echec .step-indicator {
+  border-color: #ae4c58;
+  color: #fff;
+  background: #ae4c58;
+}
+
+.indexation-steps li > .step-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.step-heading,
+.step-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 14px;
+}
+
+.step-heading span,
+.step-metrics span {
   color: #858a94;
   font-size: 0.82rem;
 }
@@ -142,7 +167,7 @@
     padding: 26px 20px;
   }
 
-  .indexation-steps li > div {
+  .step-heading {
     flex-direction: column;
     gap: 3px;
   }

@@ -8,13 +8,14 @@ Ici, on vérifie seulement que la réponse respecte SortieVueVlm, et on
 redemande au VLM si ce n'est pas le cas
 """
 
+from collections.abc import Callable
 from pathlib import Path
 
 from pydantic import ValidationError
 
 from config import Config, obtenir_config
 from contrats import journaliser
-from ollama.client import ClientOllama
+from ollama.client import ClientOllama, StatistiquesTokens
 from semantique.modeles import SortieVueVlm
 
 PROMPT_VUE = (Path(__file__).parent / "prompts" / "vue.md").read_text(encoding="utf-8")
@@ -30,6 +31,7 @@ def decrire_vue(
     *,
     id_modele: str | None = None,
     config: Config | None = None,
+    on_usage: Callable[[StatistiquesTokens], None] | None = None,
 ) -> SortieVueVlm:
     """Demande au VLM de décrire une vue et renvoie sa réponse validée.
 
@@ -44,12 +46,20 @@ def decrire_vue(
     ]
 
     for tentative in range(1, config.ollama_tentatives + 1):
-        texte = client.chat(
-            config.modele_vlm,
-            messages,
-            schema=SortieVueVlm.model_json_schema(),
-            images=[chemin_png.read_bytes()],
-        )
+        arguments = {
+            "schema": SortieVueVlm.model_json_schema(),
+            "images": [chemin_png.read_bytes()],
+        }
+        chat_avec_statistiques = getattr(client, "chat_avec_statistiques", None)
+        if on_usage is not None and callable(chat_avec_statistiques):
+            texte, statistiques = chat_avec_statistiques(
+                config.modele_vlm, messages, **arguments
+            )
+            on_usage(statistiques)
+        else:
+            texte = client.chat(config.modele_vlm, messages, **arguments)
+            if on_usage is not None:
+                on_usage(StatistiquesTokens(None, None))
         try:
             return SortieVueVlm.model_validate_json(texte)
         except ValidationError:

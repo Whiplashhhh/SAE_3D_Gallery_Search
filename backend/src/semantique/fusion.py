@@ -9,17 +9,19 @@ SortieFusionLlm, et on redemande au LLM si ce n'est pas le cas
 """
 
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from pydantic import ValidationError
 
 from config import Config, obtenir_config
 from contrats import journaliser
-from ollama.client import ClientOllama
+from ollama.client import ClientOllama, StatistiquesTokens
 from semantique.modeles import SortieFusionLlm, SortieVueVlm
 
-PROMPT_FUSION = (Path(__file__).parent / "prompts" / "fusion.md").read_text(encoding="utf-8")
+PROMPT_FUSION = (Path(__file__).parent / "prompts" / "fusion.md").read_text(
+    encoding="utf-8"
+)
 
 
 class FusionImpossible(Exception):
@@ -32,6 +34,7 @@ def fusionner_descriptions(
     *,
     id_modele: str | None = None,
     config: Config | None = None,
+    on_usage: Callable[[StatistiquesTokens], None] | None = None,
 ) -> SortieFusionLlm:
     """Demande au LLM de fusionner les descriptions des vues et renvoie sa réponse validée.
 
@@ -50,11 +53,17 @@ def fusionner_descriptions(
     ]
 
     for tentative in range(1, config.ollama_tentatives + 1):
-        texte = client.chat(
-            config.modele_llm,
-            messages,
-            schema=SortieFusionLlm.model_json_schema(),
-        )
+        arguments = {"schema": SortieFusionLlm.model_json_schema()}
+        chat_avec_statistiques = getattr(client, "chat_avec_statistiques", None)
+        if on_usage is not None and callable(chat_avec_statistiques):
+            texte, statistiques = chat_avec_statistiques(
+                config.modele_llm, messages, **arguments
+            )
+            on_usage(statistiques)
+        else:
+            texte = client.chat(config.modele_llm, messages, **arguments)
+            if on_usage is not None:
+                on_usage(StatistiquesTokens(None, None))
         try:
             return SortieFusionLlm.model_validate_json(texte)
         except ValidationError:

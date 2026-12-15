@@ -351,6 +351,21 @@ h2 {
   font-weight: 700;
 }
 
+.importation-status.status-en_cours {
+  color: #4058c5;
+  background: #eef0ff;
+}
+
+.importation-status.status-terminee {
+  color: #28734c;
+  background: #eaf7ef;
+}
+
+.importation-status.status-echec {
+  color: #a2525b;
+  background: #fff0f0;
+}
+
 .importation-card-link {
   color: #536cdb;
   font-size: 0.82rem;
