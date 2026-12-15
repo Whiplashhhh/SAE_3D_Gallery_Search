@@ -59,6 +59,11 @@ def get_models_dir(request: Request) -> Path:
     return request.app.state.models_dir
 
 
+def get_rendus_dir(request: Request) -> Path:
+    """Fournit le dossier où le Lot A écrit les rendus (donnees/rendus/<id_modele>/)."""
+    return request.app.state.rendus_dir
+
+
 def get_ollama(request: Request) -> ClientOllama:
     """Fournit le client Ollama utilisé par le contrôle de santé."""
     return request.app.state.ollama
@@ -344,6 +349,32 @@ def get_fichier_modele(
     if fichier is None:
         raise HTTPException(status_code=404, detail="fichier 3D indisponible")
     return FileResponse(fichier, filename=fichier.name)
+
+
+@router.get("/modeles/{id}/images/{nom}")
+def get_image_modele(
+    id: str,
+    nom: str,
+    chargeur: Annotated[ChargeurFiches, Depends(get_chargeur_fiches)],
+    rendus_dir: Annotated[Path, Depends(get_rendus_dir)],
+):
+    """Retourne une image rendue par le Lot A : la vignette ou l'une des vues de la fiche.
+
+    C'est l'aperçu de tout modèle, quel que soit son format (FBX compris) et avec ses
+    textures, que le navigateur ne sait pas toujours afficher lui-même. Seuls
+    « vignette » et les noms de vues de la fiche sont acceptés : nom ne peut pas
+    désigner un autre fichier.
+    """
+    fiche = chargeur.obtenir(id)
+    if fiche is None:
+        raise HTTPException(status_code=404, detail="modèle introuvable")
+    if nom != "vignette" and nom not in {vue.nom for vue in fiche.par_vue}:
+        raise HTTPException(status_code=404, detail="image introuvable")
+
+    image = rendus_dir / fiche.id_modele / f"{nom}.png"
+    if not image.is_file():
+        raise HTTPException(status_code=404, detail="image introuvable")
+    return FileResponse(image, media_type="image/png")
 
 
 @router.delete("/modeles/{id}", status_code=204)

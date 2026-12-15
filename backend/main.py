@@ -21,6 +21,7 @@ configuration = obtenir_config()
 VECTOR_STORE_DIR = RACINE / configuration.chemin_chroma
 MODELS_DIR = RACINE / configuration.dossier_modeles
 FICHES_DIR = RACINE / configuration.dossier_fiches
+RENDUS_DIR = RACINE / configuration.dossier_rendus
 ollama = ClientOllama(
     str(configuration.ollama_base_url),
     configuration.modele_embedding,
@@ -85,6 +86,7 @@ app.state.embeddings = embeddings
 app.state.indexation = indexation
 app.state.recherche = ServiceRecherche(chroma, embeddings, chargeur_fiches)
 app.state.models_dir = MODELS_DIR
+app.state.rendus_dir = RENDUS_DIR
 app.state.ollama = ollama
 app.state.fiches_dir = FICHES_DIR
 app.state.chargeur_fiches = chargeur_fiches

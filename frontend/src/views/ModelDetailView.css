@@ -72,6 +72,16 @@
   background: #fff;
 }
 
+.view-render {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  margin-bottom: 14px;
+  border-radius: 6px;
+  object-fit: contain;
+  background: #fff;
+}
+
 .view-description h3 {
   margin-bottom: 8px;
   color: #536cdb;

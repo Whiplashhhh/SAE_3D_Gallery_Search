@@ -74,6 +74,7 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
     app.state.chroma = chroma
     app.state.chargeur_fiches = chargeur
     app.state.models_dir = tmp_path / "models"
+    app.state.rendus_dir = tmp_path / "rendus"
     app.state.ollama = FauxOllama()
     app.state.recherche = ServiceRecherche(chroma, embeddings, chargeur)
     app.include_router(router, prefix="/api")
@@ -307,3 +308,24 @@ def test_api_une_archive_zip_n_est_limitee_que_par_la_taille_d_un_import(
     assert accepte.status_code == 201
     assert refuse.status_code == 413
     assert "gros.obj" in refuse.json()["detail"]
+
+
+def test_api_sert_la_vignette_et_les_vues_rendues_par_le_lot_a(client: TestClient, tmp_path: Path):
+    # Aperçu de tout modèle, quel que soit son format : ce que Blender a rendu (Lot A)
+    dossier = tmp_path / "rendus" / ID_CHAISE
+    dossier.mkdir(parents=True)
+    (dossier / "vignette.png").write_bytes(b"\x89PNG vignette")
+    (dossier / "face.png").write_bytes(b"\x89PNG face")
+
+    vignette = client.get(f"/api/modeles/{ID_CHAISE}/images/vignette")
+    face = client.get(f"/api/modeles/{ID_CHAISE}/images/face")
+
+    assert (vignette.status_code, vignette.content) == (200, b"\x89PNG vignette")
+    assert vignette.headers["content-type"] == "image/png"
+    assert (face.status_code, face.content) == (200, b"\x89PNG face")
+    # Vue de la fiche sans image rendue
+    assert client.get(f"/api/modeles/{ID_CHAISE}/images/droite").status_code == 404
+    # Nom hors fiche : refusé sans toucher au disque (seuls vignette et les vues sont servis)
+    assert client.get(f"/api/modeles/{ID_CHAISE}/images/manifeste_rendu").status_code == 404
+    # Modèle inconnu
+    assert client.get("/api/modeles/ffffffffffffffff/images/vignette").status_code == 404

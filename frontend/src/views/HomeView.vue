@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import ModelRender from '../components/ModelRender.vue'
 import { listModels, type GalleryModel } from '../services/galleryApi'
 
 const router = useRouter()
@@ -79,7 +80,9 @@ function search() {
       <div v-else-if="products.length" class="product-grid">
         <article v-for="product in products" :key="product.id" class="product-card">
           <div class="product-image" :style="{ '--product-color': product.color }">
-            <span>{{ product.emoji }}</span>
+            <ModelRender :model-id="product.id" nom="vignette" :alt="`Aperçu de ${product.title}`">
+              <span>{{ product.emoji }}</span>
+            </ModelRender>
             <small>{{ product.category }}</small>
           </div>
           <div class="product-info">
