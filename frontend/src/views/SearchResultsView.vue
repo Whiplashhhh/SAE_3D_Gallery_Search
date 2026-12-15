@@ -7,6 +7,7 @@ import './SearchResultsView.css'
 const route = useRoute()
 const router = useRouter()
 const query = ref(typeof route.query.q === 'string' ? route.query.q : '')
+const categorie = ref(typeof route.query.categorie === 'string' ? route.query.categorie : '')
 const results = ref<GalleryModel[]>([])
 const loading = ref(false)
 const error = ref('')
@@ -45,7 +46,7 @@ async function loadResults(value: string) {
   loading.value = true
   error.value = ''
   try {
-    results.value = await searchModels(value)
+    results.value = await searchModels(value, categorie.value)
   } catch (cause) {
     results.value = []
     error.value = cause instanceof Error ? cause.message : 'Impossible de charger les résultats.'
@@ -55,10 +56,11 @@ async function loadResults(value: string) {
 }
 
 watch(
-  () => route.query.q,
-  (value) => {
+  () => [route.query.q, route.query.categorie],
+  ([q, categorieUrl]) => {
     // L'URL est la source de vérité : navigation, rechargement et recherche restent synchronisés.
-    query.value = typeof value === 'string' ? value : ''
+    query.value = typeof q === 'string' ? q : ''
+    categorie.value = typeof categorieUrl === 'string' ? categorieUrl : ''
     void loadResults(query.value)
   },
   { immediate: true },
@@ -66,7 +68,13 @@ watch(
 
 /** Met à jour l'URL ; le watcher déclenche ensuite le chargement correspondant. */
 function search() {
-  router.push({ name: 'search', query: { q: query.value.trim() } })
+  router.push({
+    name: 'search',
+    query: {
+      q: query.value.trim(),
+      categorie: categorie.value || undefined,
+    },
+  })
 }
 
 /** Demande confirmation, supprime côté serveur puis retire la carte de la vue. */
@@ -98,6 +106,13 @@ async function removeModel(model: GalleryModel) {
         <form class="results-search" role="search" @submit.prevent="search">
           <span class="search-icon" aria-hidden="true">⌕</span>
           <input v-model="query" type="search" aria-label="Modifier la recherche" />
+          <select v-model="categorie" aria-label="Filtrer par catégorie">
+            <option value="">Toutes les catégories</option>
+            <option value="architecture">Architecture</option>
+            <option value="mobilier">Mobilier</option>
+            <option value="nature">Nature</option>
+            <option value="vehicule">Véhicule</option>
+          </select>
           <button type="submit">Rechercher</button>
         </form>
       </div>
