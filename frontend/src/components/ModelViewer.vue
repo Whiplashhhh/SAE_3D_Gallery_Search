@@ -93,7 +93,7 @@ async function loadModel(file: File, resources: File[]): Promise<Object3D> {
   const extension = file.name.split('.').pop()?.toLocaleLowerCase()
   const manager = createLoadingManager([file, ...resources])
 
-  if (extension === 'gltf') {
+  if (extension === 'gltf' || extension === 'glb') {
     const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js')
     const loader = new GLTFLoader(manager)
     const data = await file.arrayBuffer()

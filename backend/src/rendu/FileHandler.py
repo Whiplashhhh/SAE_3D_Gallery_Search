@@ -6,11 +6,19 @@ et liste les fichiers 3D exploitables pour le rendu.
 """
 
 import os
+import shutil
+import stat
 import zipfile
+import zlib
+from pathlib import Path, PurePosixPath
 from typing import Final
 
 EXTENSIONS_MODELES: Final[tuple[str, ...]] = (".glb", ".gltf", ".stl", ".obj", ".fbx")
 """Formats 3D que le script Blender sait importer : ils dépendent du code, pas de la machine."""
+
+MAX_FICHIERS_ARCHIVE: Final[int] = 1000
+TAILLE_MAX_DECOMPRESSEE: Final[int] = 500 * 1024 * 1024
+PROFONDEUR_MAX_ARCHIVES: Final[int] = 5
 
 
 class FileHandler :
@@ -31,27 +39,95 @@ class FileHandler :
 
 
     @staticmethod
-    def unzip_folder(zip_path: str) -> str | None :
+    def unzip_folder(
+        zip_path: str,
+        *,
+        _profondeur: int = 0,
+        _budget_decompression: list[int] | None = None,
+    ) -> str | None :
         """Dézippe l'archive à côté d'elle, dans un dossier du même nom (sans .zip).
-        Les zip imbriqués sont aussi dézippés. Les archives ne sont jamais supprimées."""
+        Les chemins absolus, traversées de dossiers et liens symboliques sont refusés.
+        Les zip imbriqués sont aussi dézippés jusqu'à une profondeur limitée."""
 
-        if not zipfile.is_zipfile(zip_path) :
+        if _profondeur >= PROFONDEUR_MAX_ARCHIVES or not zipfile.is_zipfile(zip_path) :
             return None
 
-        folder_destination: str = os.path.splitext(zip_path)[0]
+        if _budget_decompression is None:
+            _budget_decompression = [0]
+
+        folder_destination = Path(os.path.splitext(zip_path)[0])
+        parent = folder_destination.parent.resolve()
+        if folder_destination.is_symlink():
+            return None
+        racine = parent / folder_destination.name
+        if not racine.resolve().is_relative_to(parent):
+            return None
 
         try :
             with zipfile.ZipFile(zip_path) as z :
-                z.extractall(folder_destination)
-        except (zipfile.BadZipFile, OSError) :
+                entrees = z.infolist()
+                if len(entrees) > MAX_FICHIERS_ARCHIVE:
+                    return None
+
+                taille_totale = sum(entree.file_size for entree in entrees)
+                if _budget_decompression[0] + taille_totale > TAILLE_MAX_DECOMPRESSEE:
+                    return None
+                _budget_decompression[0] += taille_totale
+
+                chemins: list[tuple[zipfile.ZipInfo, Path]] = []
+                deja_vus: set[str] = set()
+                for entree in entrees:
+                    nom_normalise = entree.filename.replace("\\", "/")
+                    chemin = PurePosixPath(nom_normalise)
+                    mode = (entree.external_attr >> 16) & 0o170000
+                    if (
+                        chemin.is_absolute()
+                        or not chemin.parts
+                        or any(part in {".", ".."} for part in chemin.parts)
+                        or chemin.parts[0].endswith(":")
+                        or stat.S_ISLNK(mode)
+                    ):
+                        return None
+
+                    cle = "/".join(chemin.parts).casefold()
+                    if cle in deja_vus:
+                        return None
+                    deja_vus.add(cle)
+
+                    destination = racine.joinpath(*chemin.parts)
+                    if not destination.resolve().is_relative_to(racine):
+                        return None
+                    if destination.is_symlink():
+                        return None
+                    chemins.append((entree, destination))
+
+                folder_destination.mkdir(parents=True, exist_ok=True)
+                for entree, destination in chemins:
+                    parent = destination if entree.is_dir() else destination.parent
+                    courant = racine
+                    for partie in parent.relative_to(racine).parts:
+                        courant = courant / partie
+                        if courant.is_symlink():
+                            return None
+                        courant.mkdir(exist_ok=True)
+
+                    if entree.is_dir():
+                        continue
+                    with z.open(entree) as source, destination.open("wb") as sortie:
+                        shutil.copyfileobj(source, sortie)
+        except (zipfile.BadZipFile, OSError, RuntimeError, ValueError, EOFError, zlib.error, NotImplementedError) :
             return None
 
         for root, _, files in os.walk(folder_destination) :
             for file in files :
-                if file.lower().endswith(".zip") :
-                    FileHandler.unzip_folder(os.path.join(root, file))
+                if file.lower().endswith(".zip") and FileHandler.unzip_folder(
+                    os.path.join(root, file),
+                    _profondeur=_profondeur + 1,
+                    _budget_decompression=_budget_decompression,
+                ) is None:
+                    return None
 
-        return folder_destination
+        return str(folder_destination)
 
 
 

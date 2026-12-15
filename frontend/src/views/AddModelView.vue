@@ -1,44 +1,93 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref } from 'vue'
-import { uploadModel } from '../services/galleryApi'
+import { uploadModels } from '../services/galleryApi'
 import './AddModelView.css'
 
 const ModelViewer = defineAsyncComponent(() => import('../components/ModelViewer.vue'))
 
-const acceptedFormats = ['.obj', '.gltf', '.stl']
-const acceptedResourceFormats = ['.bin', '.mtl', '.png', '.jpg', '.jpeg', '.webp']
+const modelFormats = ['.obj', '.gltf', '.glb', '.stl', '.fbx']
+const archiveFormats = ['.zip']
+const acceptedResourceFormats = [
+  '.bin',
+  '.mtl',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.tga',
+  '.tif',
+  '.tiff',
+  '.bmp',
+  '.exr',
+  '.webp',
+]
+const acceptedFormats = [...modelFormats, ...archiveFormats, ...acceptedResourceFormats]
+const previewFormats = ['.obj', '.gltf', '.glb', '.stl']
 const selectedFiles = ref<File[]>([])
 const uploading = ref(false)
 const uploaded = ref(false)
 const dragging = ref(false)
 const error = ref('')
 const success = ref('')
+const warning = ref('')
 
+const modelFiles = computed(() =>
+  selectedFiles.value.filter((file) =>
+    modelFormats.includes(`.${file.name.split('.').pop()?.toLocaleLowerCase()}`),
+  ),
+)
 const selectedFile = computed(
   () =>
-    selectedFiles.value.find((file) =>
-      acceptedFormats.includes(`.${file.name.split('.').pop()?.toLocaleLowerCase()}`),
+    modelFiles.value.find((file) =>
+      previewFormats.includes(`.${file.name.split('.').pop()?.toLocaleLowerCase()}`),
     ) || null,
 )
 const supportingFiles = computed(() =>
   selectedFiles.value.filter((file) => file !== selectedFile.value),
 )
-const fileLabel = computed(() => selectedFile.value?.name || 'Choisir un fichier 3D')
+const fileLabel = computed(() =>
+  selectedFiles.value.length
+    ? `${selectedFiles.value.length} fichier(s) sélectionné(s)`
+    : 'Choisir des fichiers 3D ou une archive ZIP',
+)
 
 function setSelectedFiles(files: File[]) {
   error.value = ''
   success.value = ''
+  warning.value = ''
   uploaded.value = false
 
-  const modelFile = files.find((file) =>
-    acceptedFormats.includes(`.${file.name.split('.').pop()?.toLocaleLowerCase()}`),
-  )
-  if (!modelFile) {
+  if (!files.length) {
     selectedFiles.value = []
-    error.value = 'Sélectionnez un fichier .obj, .gltf ou .stl.'
+    error.value = 'Sélectionnez au moins un fichier.'
     return
   }
-  selectedFiles.value = [modelFile, ...files.filter((file) => file !== modelFile)]
+
+  const fichiersNonPrisEnCharge = files.filter(
+    (file) => !acceptedFormats.includes(`.${file.name.split('.').pop()?.toLocaleLowerCase()}`),
+  )
+  const fichiersAcceptes = files.filter((file) =>
+    acceptedFormats.includes(`.${file.name.split('.').pop()?.toLocaleLowerCase()}`),
+  )
+  if (fichiersNonPrisEnCharge.length) {
+    warning.value = `${fichiersNonPrisEnCharge.length} fichier(s) ignoré(s), format non pris en charge.`
+  }
+  if (!fichiersAcceptes.length) {
+    selectedFiles.value = []
+    error.value = `Aucun format pris en charge parmi les fichiers sélectionnés.`
+    return
+  }
+
+  const contientModele = fichiersAcceptes.some((file) => {
+    const extension = `.${file.name.split('.').pop()?.toLocaleLowerCase()}`
+    return modelFormats.includes(extension) || archiveFormats.includes(extension)
+  })
+  if (!contientModele) {
+    selectedFiles.value = []
+    error.value = 'Ajoutez au moins un modèle 3D ou une archive ZIP.'
+    return
+  }
+
+  selectedFiles.value = fichiersAcceptes
 }
 
 function handleSelection(event: Event) {
@@ -55,12 +104,12 @@ function handleDrop(event: DragEvent) {
 }
 
 /**
- * Envoie le modèle puis indique qu'il reste à traiter par les Lots A et B
+ * Envoie le lot puis indique qu'il reste à traiter par les Lots A et B
  * avant que le Lot C puisse l'indexer et le rendre recherchable.
  */
 async function submit() {
-  if (!selectedFile.value) {
-    error.value = 'Sélectionnez un fichier .obj, .gltf ou .stl.'
+  if (!selectedFiles.value.length) {
+    error.value = 'Sélectionnez au moins un fichier.'
     return
   }
 
@@ -68,8 +117,8 @@ async function submit() {
   error.value = ''
   success.value = ''
   try {
-    const model = await uploadModel(selectedFile.value)
-    success.value = `${model.nom} a été ajouté. Il apparaîtra dans le catalogue après la génération de sa fiche par les Lots A et B.`
+    const modeles = await uploadModels(selectedFiles.value)
+    success.value = `${modeles.length} modèle(s) détecté(s) dans les fichiers contrôlés. Ils apparaîtront dans le catalogue après leur traitement par les Lots A et B.`
     uploaded.value = true
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "Impossible d'ajouter le modèle."
@@ -102,29 +151,54 @@ async function submit() {
         >
           <span class="upload-icon" aria-hidden="true">↥</span>
           <strong>{{ fileLabel }}</strong>
-          <small>Déposez votre modèle ou cliquez ici · OBJ, GLTF, STL · 50 Mo maximum</small>
-          <small v-if="selectedFiles.length > 1">
-            {{ supportingFiles.length }} fichier(s) associé(s) sélectionné(s) pour l’aperçu
+          <small
+            >Déposez vos fichiers ou cliquez ici · OBJ, GLTF, GLB, STL, FBX ou ZIP · 50 Mo par
+            fichier, 200 Mo par lot</small
+          >
+          <small v-if="selectedFiles.length">
+            {{ modelFiles.length }} modèle(s) détecté(s),
+            {{ selectedFiles.length - modelFiles.length }} ressource(s) ou archive(s)
           </small>
           <input
             id="model-file"
             type="file"
-            :accept="[...acceptedFormats, ...acceptedResourceFormats].join(',')"
+            :accept="acceptedFormats.join(',')"
             multiple
             @change="handleSelection"
           />
         </label>
+        <label class="folder-picker" for="model-folder">Ou choisir un dossier complet</label>
+        <input
+          id="model-folder"
+          class="folder-picker-input"
+          type="file"
+          :accept="acceptedFormats.join(',')"
+          webkitdirectory
+          directory
+          multiple
+          @change="handleSelection"
+        />
 
         <button
           class="upload-button"
           type="submit"
-          :disabled="uploading || uploaded || !selectedFile"
+          :disabled="uploading || uploaded || !selectedFiles.length"
         >
-          {{ uploading ? 'Ajout en cours...' : uploaded ? 'Modèle ajouté' : 'Ajouter le modèle' }}
+          <span v-if="uploading" class="upload-spinner" aria-hidden="true"></span>
+          <span>{{
+            uploading
+              ? 'Vérification et import en cours...'
+              : uploaded
+                ? 'Import terminé'
+                : 'Importer le lot'
+          }}</span>
         </button>
 
         <p v-if="error" class="upload-message upload-error" role="alert">{{ error }}</p>
-        <p v-if="success" class="upload-message upload-success" role="status">{{ success }}</p>
+        <p v-if="warning" class="upload-message upload-warning" role="status">{{ warning }}</p>
+        <p v-if="success" class="upload-message upload-success" role="status" aria-live="polite">
+          {{ success }}
+        </p>
       </form>
 
       <section v-if="selectedFile" class="preview-section" aria-labelledby="preview-heading">
@@ -137,10 +211,13 @@ async function submit() {
         </div>
         <ModelViewer :file="selectedFile" :resources="supportingFiles" />
         <p class="resource-note">
-          Pour les fichiers OBJ et GLTF avec textures ou ressources séparées, sélectionnez aussi
-          leurs fichiers associés. Seul le modèle principal est envoyé actuellement.
+          Les fichiers sélectionnés ensemble sont envoyés en conservant leur arborescence. Les ZIP
+          sont vérifiés et chaque modèle détecté est importé séparément.
         </p>
       </section>
+      <p v-else-if="modelFiles.length" class="resource-note">
+        L’aperçu local n’est pas disponible pour ce format, mais l’import reste possible.
+      </p>
 
       <div class="pipeline-note">
         <span aria-hidden="true">i</span>
@@ -149,6 +226,9 @@ async function submit() {
           dans la recherche après son traitement par les Lots A et B et son indexation ChromaDB.
         </p>
       </div>
+      <p v-if="uploading" class="upload-progress" role="status" aria-live="polite">
+        Vérification des fichiers et envoi en cours. Cela peut prendre un moment pour les archives.
+      </p>
     </section>
   </main>
 </template>

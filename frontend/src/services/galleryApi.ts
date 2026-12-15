@@ -99,8 +99,8 @@ function toModel(
     format: metadata.format_fichier || '',
     originalFilename: metadata.nom_fichier_original || '',
     dateCreated: metadata.date_creation || '',
-    tags: [category, metadata.couleur, metadata.format_fichier].filter(
-      (tag): tag is string => Boolean(tag),
+    tags: [category, metadata.couleur, metadata.format_fichier].filter((tag): tag is string =>
+      Boolean(tag),
     ),
     score,
     excerpt: 'extrait' in model ? model.extrait : undefined,
@@ -117,12 +117,14 @@ async function request<T>(path: string): Promise<T> {
   return response.json() as Promise<T>
 }
 
-/** Envoie le fichier en multipart et privilégie le détail d'erreur renvoyé par l'API. */
-export async function uploadModel(file: File): Promise<ApiModelInfo> {
+/** Envoie un lot de modèles et ressources, en conservant les chemins des dossiers sélectionnés. */
+export async function uploadModels(files: File[]): Promise<ApiModelInfo[]> {
   const formData = new FormData()
-  formData.append('fichier', file)
+  files.forEach((file) => {
+    formData.append('fichiers', file, file.webkitRelativePath || file.name)
+  })
 
-  const response = await fetch('/api/models/upload', {
+  const response = await fetch('/api/models/uploads', {
     method: 'POST',
     body: formData,
   })
@@ -136,7 +138,7 @@ export async function uploadModel(file: File): Promise<ApiModelInfo> {
     }
     throw new Error(detail)
   }
-  return response.json() as Promise<ApiModelInfo>
+  return response.json() as Promise<ApiModelInfo[]>
 }
 
 /** Supprime un modèle via son identifiant encodé dans l'URL. */
@@ -190,12 +192,29 @@ export async function getModelFile(id: string): Promise<File> {
  * Un texte vide charge le catalogue ; sinon, un filtre local exige que chaque
  * terme normalisé figure dans les champs affichables du modèle.
  */
-export async function searchModels(query: string): Promise<GalleryModel[]> {
-  if (!query.trim()) return listModels()
+export async function searchModels(query: string, categorie?: string): Promise<GalleryModel[]> {
+  if (!query.trim()) {
+    const models = await listModels()
+    return categorie
+      ? models.filter(
+          (model) => model.category.toLocaleLowerCase() === categorie.toLocaleLowerCase(),
+        )
+      : models
+  }
 
-  const response = await request<SearchResponse>(
-    `/api/recherche?q=${encodeURIComponent(query.trim())}&k=12`,
-  )
+  const httpResponse = await fetch('/api/recherche', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      texte: query.trim(),
+      top_k: 12,
+      categorie: categorie || null,
+    }),
+  })
+  if (!httpResponse.ok) {
+    throw new Error(`L'API a répondu avec le statut ${httpResponse.status}.`)
+  }
+  const response = (await httpResponse.json()) as SearchResponse
   const terms = normalize(query).split(/\s+/).filter(Boolean)
 
   return response.resultats

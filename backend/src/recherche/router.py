@@ -1,4 +1,5 @@
-from pathlib import Path
+import tempfile
+from pathlib import Path, PurePosixPath
 from typing import Annotated
 from uuid import uuid4
 
@@ -15,6 +16,7 @@ from ..contrats.schemas.recherche import (
     StatsReponse,
 )
 from ..ollama.client import ClientOllama
+from ..rendu.FileHandler import EXTENSIONS_MODELES, FileHandler
 from .chargeur_fiches import ChargeurFiches
 from .service_chroma import ServiceChroma
 from .service_indexation import ServiceIndexation
@@ -22,7 +24,22 @@ from .service_recherche import ServiceRecherche
 
 router = APIRouter(tags=["recherche"])
 TAILLE_MAX_MODELE = 50 * 1024 * 1024
-FORMATS_MODELES_ACCEPTES = {".obj", ".gltf", ".stl"}
+TAILLE_MAX_IMPORT = 200 * 1024 * 1024
+FORMATS_MODELES_ACCEPTES = set(EXTENSIONS_MODELES)
+FORMATS_ASSOCIES_ACCEPTES = {
+    ".bin",
+    ".mtl",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".tga",
+    ".tif",
+    ".tiff",
+    ".bmp",
+    ".exr",
+    ".webp",
+}
+FORMATS_IMPORT_ACCEPTES = FORMATS_MODELES_ACCEPTES | FORMATS_ASSOCIES_ACCEPTES | {".zip"}
 
 
 def get_chroma(request: Request) -> ServiceChroma:
@@ -57,6 +74,22 @@ def trouver_fichier_modele(identifiant: str, models_dir: Path) -> Path | None:
         if fichier.is_file():
             return fichier
     return None
+
+
+def _chemin_upload(filename: str) -> PurePosixPath:
+    """Valide et normalise le chemin relatif envoyé pour conserver les ressources associées."""
+    nom_normalise = filename.replace("\\", "/")
+    chemin = PurePosixPath(nom_normalise)
+    if (
+        not filename
+        or "\x00" in filename
+        or chemin.is_absolute()
+        or not chemin.parts
+        or any(part in {".", ".."} for part in chemin.parts)
+        or chemin.parts[0].endswith(":")
+    ):
+        raise HTTPException(status_code=400, detail="Le chemin d’un fichier importé est invalide.")
+    return chemin
 
 
 def get_indexation(request: Request) -> ServiceIndexation:
@@ -117,7 +150,7 @@ async def upload_model(
     if not nom_original or extension not in FORMATS_MODELES_ACCEPTES:
         raise HTTPException(
             status_code=400,
-            detail="Seuls les fichiers .obj, .gltf et .stl sont acceptés.",
+            detail="Seuls les fichiers .obj, .gltf, .glb, .stl et .fbx sont acceptés.",
         )
 
     contenu = await fichier.read(TAILLE_MAX_MODELE + 1)
@@ -141,6 +174,105 @@ async def upload_model(
             "indexation": "en attente d'une fiche_modele.json produite par le Lot B",
         },
     )
+
+
+@router.post("/models/uploads", response_model=list[ModeleInfo], status_code=201)
+async def upload_models(
+    fichiers: Annotated[list[UploadFile], File(...)],
+    models_dir: Annotated[Path, Depends(get_models_dir)],
+):
+    """Enregistre un lot de modèles et ressources, ou les modèles d'archives ZIP."""
+    if not fichiers:
+        raise HTTPException(status_code=400, detail="Sélectionnez au moins un fichier.")
+    if len(fichiers) > 250:
+        raise HTTPException(status_code=413, detail="Un import ne peut pas contenir plus de 250 fichiers.")
+
+    models_dir.mkdir(parents=True, exist_ok=True)
+    taille_lot = 0
+    noms_vus: set[str] = set()
+    budget_decompression = [0]
+
+    with tempfile.TemporaryDirectory(prefix="import-", dir=models_dir) as temporaire:
+        dossier_temporaire = Path(temporaire)
+        contenu = dossier_temporaire / "contenu"
+        contenu.mkdir()
+
+        for fichier in fichiers:
+            chemin_relatif = _chemin_upload(fichier.filename or "")
+            extension = chemin_relatif.suffix.lower()
+            if extension not in FORMATS_IMPORT_ACCEPTES:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Format non pris en charge : {extension or 'sans extension'}.",
+                )
+
+            cle_nom = chemin_relatif.as_posix().casefold()
+            if cle_nom in noms_vus:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Le fichier « {chemin_relatif.name} » est sélectionné plusieurs fois.",
+                )
+            noms_vus.add(cle_nom)
+
+            donnees = await fichier.read(TAILLE_MAX_MODELE + 1)
+            if len(donnees) > TAILLE_MAX_MODELE:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Le fichier « {chemin_relatif.name} » dépasse 50 Mo.",
+                )
+            taille_lot += len(donnees)
+            if taille_lot > TAILLE_MAX_IMPORT:
+                raise HTTPException(status_code=413, detail="Un import ne peut pas dépasser 200 Mo.")
+
+            destination = contenu.joinpath(*chemin_relatif.parts)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(donnees)
+
+            if extension == ".zip":
+                dossier_extrait = FileHandler.unzip_folder(
+                    str(destination),
+                    _budget_decompression=budget_decompression,
+                )
+                if dossier_extrait is None:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"L’archive « {chemin_relatif.name} » est invalide ou trop volumineuse.",
+                    )
+                if not FileHandler.extract_files(dossier_extrait):
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Aucun modèle 3D pris en charge dans « {chemin_relatif.name} ».",
+                    )
+
+        chemins_modeles = FileHandler.extract_files(str(contenu))
+        if not chemins_modeles:
+            raise HTTPException(
+                status_code=400,
+                detail="Le lot doit contenir au moins un modèle 3D pris en charge.",
+            )
+
+        identifiant_lot = f"import-{uuid4().hex}"
+        dossier_final = models_dir / identifiant_lot
+        chemins_relatifs = [
+            Path(chemin).relative_to(contenu).as_posix() for chemin in chemins_modeles
+        ]
+        contenu.replace(dossier_final)
+
+    return [
+        ModeleInfo(
+            id=f"upload-{uuid4().hex}",
+            nom=Path(chemin).stem.replace("_", " ").replace("-", " ").strip(),
+            metadonnees={
+                "nom": Path(chemin).stem.replace("_", " ").replace("-", " ").strip(),
+                "categorie": "import",
+                "format_fichier": Path(chemin).suffix[1:].lower(),
+                "fichier_source": chemin,
+                "lot_import": identifiant_lot,
+                "indexation": "en attente d'une fiche_modele.json produite par le Lot B",
+            },
+        )
+        for chemin in chemins_relatifs
+    ]
 
 
 @router.get("/models", response_model=list[ModeleInfo])

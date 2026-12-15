@@ -14,3 +14,15 @@
 .result-card-actions .delete-model-button {
   margin-top: 0;
 }
+
+.results-search select {
+  height: 30px;
+  margin-right: 8px;
+  padding: 0 28px 0 8px;
+  border: 1px solid #dedfe6;
+  border-radius: 6px;
+  color: #555b68;
+  background: #fff;
+  font: inherit;
+  font-size: 0.78rem;
+}
