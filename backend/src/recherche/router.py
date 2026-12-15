@@ -1,3 +1,4 @@
+import hashlib
 import tempfile
 from pathlib import Path, PurePosixPath
 from typing import Annotated
@@ -25,6 +26,7 @@ from .service_recherche import ServiceRecherche
 router = APIRouter(tags=["recherche"])
 TAILLE_MAX_MODELE = 50 * 1024 * 1024
 TAILLE_MAX_IMPORT = 200 * 1024 * 1024
+"""Doit rester sous client_max_body_size de frontend/nginx.conf, sinon Nginx refuse avant l'API."""
 FORMATS_MODELES_ACCEPTES = set(EXTENSIONS_MODELES)
 FORMATS_ASSOCIES_ACCEPTES = {
     ".bin",
@@ -55,6 +57,11 @@ def get_recherche(request: Request) -> ServiceRecherche:
 def get_models_dir(request: Request) -> Path:
     """Fournit le dossier où les fichiers 3D téléversés sont conservés."""
     return request.app.state.models_dir
+
+
+def get_rendus_dir(request: Request) -> Path:
+    """Fournit le dossier où le Lot A écrit les rendus (donnees/rendus/<id_modele>/)."""
+    return request.app.state.rendus_dir
 
 
 def get_ollama(request: Request) -> ClientOllama:
@@ -140,10 +147,13 @@ async def upload_model(
     fichier: Annotated[UploadFile, File(...)],
     models_dir: Annotated[Path, Depends(get_models_dir)],
 ):
-    """Enregistre un fichier 3D autorisé en attendant son traitement par les Lots A et B.
+    """Enregistre un fichier 3D autorisé dans le dossier surveillé par les Lots A et B.
 
     Refuse les extensions non prises en charge et les fichiers dépassant la
-    limite configurée. Le téléversement ne crée pas encore de fiche indexable.
+    limite configurée. Le fichier est nommé d'après son futur id_modele (16
+    premiers caractères de son sha256, règle des contrats) : la fiche apparaît
+    sous cet identifiant quelques minutes plus tard, et la page détail retrouve
+    le fichier.
     """
     nom_original = Path(fichier.filename or "").name
     extension = Path(nom_original).suffix.lower()
@@ -157,9 +167,13 @@ async def upload_model(
     if len(contenu) > TAILLE_MAX_MODELE:
         raise HTTPException(status_code=413, detail="Le fichier ne doit pas dépasser 50 Mo.")
 
-    identifiant = f"upload-{uuid4().hex}"
-    chemin = models_dir / f"{identifiant}{extension}"
-    chemin.write_bytes(contenu)
+    identifiant = hashlib.sha256(contenu).hexdigest()[:16]
+    models_dir.mkdir(parents=True, exist_ok=True)
+    # Écriture atomique : l'extension .tmp n'est pas un format 3D, la surveillance du
+    # Lot A ne voit le fichier qu'une fois complet
+    temporaire = models_dir / f".{identifiant}{extension}.tmp"
+    temporaire.write_bytes(contenu)
+    temporaire.replace(models_dir / f"{identifiant}{extension}")
     nom = Path(nom_original).stem.replace("_", " ").replace("-", " ").strip() or identifiant
     return ModeleInfo(
         id=identifiant,
@@ -171,7 +185,7 @@ async def upload_model(
             "couleur": "",
             "format_fichier": extension[1:],
             "nom_fichier_original": nom_original,
-            "indexation": "en attente d'une fiche_modele.json produite par le Lot B",
+            "indexation": "rendu (Lot A) puis description (Lot B) en cours",
         },
     )
 
@@ -192,7 +206,9 @@ async def upload_models(
     noms_vus: set[str] = set()
     budget_decompression = [0]
 
-    with tempfile.TemporaryDirectory(prefix="import-", dir=models_dir) as temporaire:
+    # Dossier temporaire caché : la surveillance des Lots A et B ignore les dossiers cachés,
+    # elle ne voit le lot qu'une fois déplacé, complet, sous son nom définitif
+    with tempfile.TemporaryDirectory(prefix=".import-", dir=models_dir) as temporaire:
         dossier_temporaire = Path(temporaire)
         contenu = dossier_temporaire / "contenu"
         contenu.mkdir()
@@ -214,11 +230,14 @@ async def upload_models(
                 )
             noms_vus.add(cle_nom)
 
-            donnees = await fichier.read(TAILLE_MAX_MODELE + 1)
-            if len(donnees) > TAILLE_MAX_MODELE:
+            # Une archive regroupe un modèle et ses ressources : seule la limite de l'import
+            # entier s'y applique, celle d'un fichier isolé la rendrait inutilisable
+            limite = TAILLE_MAX_IMPORT if extension == ".zip" else TAILLE_MAX_MODELE
+            donnees = await fichier.read(limite + 1)
+            if len(donnees) > limite:
                 raise HTTPException(
                     status_code=413,
-                    detail=f"Le fichier « {chemin_relatif.name} » dépasse 50 Mo.",
+                    detail=f"Le fichier « {chemin_relatif.name} » dépasse {limite // (1024 * 1024)} Mo.",
                 )
             taille_lot += len(donnees)
             if taille_lot > TAILLE_MAX_IMPORT:
@@ -256,11 +275,15 @@ async def upload_models(
         chemins_relatifs = [
             Path(chemin).relative_to(contenu).as_posix() for chemin in chemins_modeles
         ]
+        # Futur id_modele de chaque modèle (16 premiers caractères du sha256, règle des contrats)
+        identifiants = [
+            hashlib.sha256(Path(chemin).read_bytes()).hexdigest()[:16] for chemin in chemins_modeles
+        ]
         contenu.replace(dossier_final)
 
     return [
         ModeleInfo(
-            id=f"upload-{uuid4().hex}",
+            id=identifiant,
             nom=Path(chemin).stem.replace("_", " ").replace("-", " ").strip(),
             metadonnees={
                 "nom": Path(chemin).stem.replace("_", " ").replace("-", " ").strip(),
@@ -268,10 +291,10 @@ async def upload_models(
                 "format_fichier": Path(chemin).suffix[1:].lower(),
                 "fichier_source": chemin,
                 "lot_import": identifiant_lot,
-                "indexation": "en attente d'une fiche_modele.json produite par le Lot B",
+                "indexation": "rendu (Lot A) puis description (Lot B) en cours",
             },
         )
-        for chemin in chemins_relatifs
+        for identifiant, chemin in zip(identifiants, chemins_relatifs, strict=True)
     ]
 
 
@@ -326,6 +349,32 @@ def get_fichier_modele(
     if fichier is None:
         raise HTTPException(status_code=404, detail="fichier 3D indisponible")
     return FileResponse(fichier, filename=fichier.name)
+
+
+@router.get("/modeles/{id}/images/{nom}")
+def get_image_modele(
+    id: str,
+    nom: str,
+    chargeur: Annotated[ChargeurFiches, Depends(get_chargeur_fiches)],
+    rendus_dir: Annotated[Path, Depends(get_rendus_dir)],
+):
+    """Retourne une image rendue par le Lot A : la vignette ou l'une des vues de la fiche.
+
+    C'est l'aperçu de tout modèle, quel que soit son format (FBX compris) et avec ses
+    textures, que le navigateur ne sait pas toujours afficher lui-même. Seuls
+    « vignette » et les noms de vues de la fiche sont acceptés : nom ne peut pas
+    désigner un autre fichier.
+    """
+    fiche = chargeur.obtenir(id)
+    if fiche is None:
+        raise HTTPException(status_code=404, detail="modèle introuvable")
+    if nom != "vignette" and nom not in {vue.nom for vue in fiche.par_vue}:
+        raise HTTPException(status_code=404, detail="image introuvable")
+
+    image = rendus_dir / fiche.id_modele / f"{nom}.png"
+    if not image.is_file():
+        raise HTTPException(status_code=404, detail="image introuvable")
+    return FileResponse(image, media_type="image/png")
 
 
 @router.delete("/modeles/{id}", status_code=204)

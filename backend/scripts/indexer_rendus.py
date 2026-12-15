@@ -32,6 +32,7 @@ def main() -> int:
         config.modele_embedding,
         timeout_s=config.ollama_timeout_s,
         tentatives=config.ollama_tentatives,
+        num_ctx=config.ollama_num_ctx,
     ) as client:
         bilan = indexer_rendus(client, config=config)
 

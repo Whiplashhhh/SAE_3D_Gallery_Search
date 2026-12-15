@@ -320,6 +320,15 @@ h2 {
   background: var(--product-color);
 }
 
+.product-image > .model-render {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #fff;
+}
+
 .product-image > span {
   font-size: 6.2rem;
   filter: drop-shadow(0 11px 7px #2222);
@@ -356,13 +365,15 @@ h2 {
 }
 
 .match-score {
-  flex-shrink: 0;
+  display: inline-block;
+  margin-bottom: 8px;
   padding: 4px 6px;
   border-radius: 4px;
   color: #536cdb;
   background: #eef0ff;
   font-size: 0.7rem;
   font-weight: 800;
+  white-space: nowrap;
 }
 
 .results-page {

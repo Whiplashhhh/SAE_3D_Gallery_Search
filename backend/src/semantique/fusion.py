@@ -5,7 +5,7 @@ Fusion des descriptions de toutes les vues par le LLM (Lot B)
 
 Même règle que decrire_vue() (D28) : le client Ollama s'occupe du réseau et de
 ses propres tentatives. Ici, on vérifie seulement que la réponse respecte
-SortieFusionLlm, et on redemande au LLM si ce n'est pas le cas
+SortieFusionLlm, et on redemande au LLM si ce n'est pas le cas ou si elle est vide
 """
 
 import json
@@ -16,8 +16,9 @@ from pydantic import ValidationError
 
 from config import Config, obtenir_config
 from contrats import journaliser
-from ollama.client import ClientOllama
+from ollama.client import ClientOllama, ReponseVide
 from semantique.modeles import SortieFusionLlm, SortieVueVlm
+from semantique.vue import motif_refus
 
 PROMPT_FUSION = (Path(__file__).parent / "prompts" / "fusion.md").read_text(encoding="utf-8")
 
@@ -50,20 +51,21 @@ def fusionner_descriptions(
     ]
 
     for tentative in range(1, config.ollama_tentatives + 1):
-        texte = client.chat(
-            config.modele_llm,
-            messages,
-            schema=SortieFusionLlm.model_json_schema(),
-        )
         try:
+            texte = client.chat(
+                config.modele_llm,
+                messages,
+                schema=SortieFusionLlm.model_json_schema(),
+            )
             return SortieFusionLlm.model_validate_json(texte)
-        except ValidationError:
-            # Réponse hors format : on redemande
+        except (ValidationError, ReponseVide) as erreur:
+            # Réponse vide ou hors format : on redemande
             journaliser(
                 config.chemin_journal,
                 "B",
                 "sortie_llm_invalide_relance",
-                f"fusion de {len(descriptions)} vues : réponse refusée (tentative {tentative})",
+                f"fusion de {len(descriptions)} vues : réponse refusée, "
+                f"{motif_refus(erreur)} (tentative {tentative})",
                 niveau="avertissement",
                 id_modele=id_modele,
             )

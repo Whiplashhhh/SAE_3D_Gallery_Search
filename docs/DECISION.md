@@ -220,3 +220,50 @@ Pour chacune : **ce qu'on a choisi** et **pourquoi**.
   d'appels au VLM. Les 4 vues ne coûtent que pour les modèles qui en ont besoin, et les 2
   vues déjà faites ne sont pas refaites. Les paramètres gardent le Lot A indépendant du
   Lot B (D6) et laissent ouvert l'endroit où poser la question (terminal ou interface).
+
+---
+
+## 15-12-2026 — Bout en bout avec Docker Compose
+
+### D32. Blender et les Lots A et B dans un service `indexeur`
+- **Choix** : `docker compose up` lance trois services : `indexeur` (image avec Blender 5.2
+  officiel, `backend/scripts/surveiller_modeles.py`), `backend` et `frontend`. L'indexeur regarde
+  `donnees/modeles/` toutes les 10 s, rend les nouveaux modèles puis écrit leurs fiches ; l'API
+  indexe les nouvelles fiches toutes les 10 s. Dans le conteneur, Blender rend avec Cycles sur CPU.
+- **Pourquoi** : personne n'a à installer Blender, et un modèle téléversé devient cherchable sans
+  commande à lancer. Les services ne partagent que des fichiers (D6) : chaque lot reste testable
+  seul. EEVEE demande une carte graphique, absente du conteneur.
+
+### D33. Le serveur Ollama distant, et des réponses vides relancées
+- **Choix** : aucun Ollama local ; tout passe par `OLLAMA_BASE_URL`. Une réponse vide du VLM ou du
+  LLM (`ReponseVide`, avec la raison d'arrêt) est relancée comme une sortie hors format.
+  `OLLAMA_NUM_CTX` (facultatif) fixe la taille du contexte des appels de chat. Le VLM par défaut
+  est `qwen3-vl:8b-instruct`.
+- **Pourquoi** : le serveur distant est une contrainte du projet. La variante « thinking » de
+  `qwen3-vl:8b` épuisait le contexte de 4096 jetons à réfléchir et ne répondait rien
+  (`done_reason=length`) ; la variante `instruct` répond directement, en 20 à 40 s par vue.
+
+### D34. Un modèle en échec n'est pas retenté avant le redémarrage de l'indexeur
+- **Choix** : l'indexeur garde en mémoire les modèles et manifestes en échec, note l'échec dans le
+  journal et les saute jusqu'à `docker compose restart indexeur`.
+- **Pourquoi** : retenter toutes les 10 s un modèle que Blender ne sait pas ouvrir, ou qui fait
+  échouer le LLM, occuperait le serveur Ollama partagé sans rien changer.
+
+### D35. Les images rendues par le Lot A servent d'aperçu
+- **Choix** : `GET /api/modeles/{id}/images/{nom}` sert la vignette et les vues rendues. Les cartes
+  de résultat affichent la vignette ; la page détail affiche chaque vue avec sa description. Le
+  visualiseur 3D reste proposé quand le fichier est lisible par le navigateur.
+- **Pourquoi** : le navigateur ne lit ni le FBX ni les textures rangées à part dans une archive.
+  Les rendus existent déjà pour tout modèle traité, textures comprises, et sont exactement ce que
+  le VLM a décrit. Seuls `vignette` et les noms de vues de la fiche sont acceptés, pour ne servir
+  aucun autre fichier.
+
+### D36. Résultats de recherche : ordre de l'API, seuil de 30 % et niveaux
+- **Choix** : le frontend ne refiltre plus les résultats par mots-clés. Il masque ceux sous 0,30 de
+  similarité (bouton pour les afficher) et affiche un niveau de pertinence plutôt qu'un
+  pourcentage. Les textes sont vectorisés sans les préfixes de tâche d'`embeddinggemma`.
+- **Pourquoi** : le filtre par mots-clés annulait la recherche sémantique (« oiseau » ne trouvait
+  pas la colombe). Sur le catalogue de test, un modèle pertinent obtient 0,32 à 0,65 et un modèle
+  hors sujet 0,15 à 0,30 : 0,30 les sépare, et un pourcentage de 40 % laissait croire à une
+  mauvaise correspondance. Les préfixes amélioraient l'écart entre bons et mauvais résultats, mais
+  demandaient de modifier les Lots B et C et de revectoriser les fiches : écartés pour l'instant.

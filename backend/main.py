@@ -1,10 +1,12 @@
+import asyncio
+import logging
+from contextlib import asynccontextmanager
 from functools import partial
-from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from src.config import obtenir_config
+from src.config import RACINE, obtenir_config
 from src.ia.service_embedding import ServiceEmbedding
 from src.ia.vectorisation import vectoriser_texte
 from src.ollama.client import ClientOllama
@@ -14,12 +16,12 @@ from src.recherche.service_chroma import ServiceChroma
 from src.recherche.service_indexation import ServiceIndexation
 from src.recherche.service_recherche import ServiceRecherche
 
-BASE_DIR = Path(__file__).resolve().parent
-DATA_DIR = BASE_DIR / "data"
-VECTOR_STORE_DIR = DATA_DIR / "vector_store"
-MODELS_DIR = DATA_DIR / "models"
-FICHES_DIR = DATA_DIR / "fiches"
 configuration = obtenir_config()
+# Mêmes dossiers que les Lots A et B : les chemins relatifs du .env partent de la racine du dépôt.
+VECTOR_STORE_DIR = RACINE / configuration.chemin_chroma
+MODELS_DIR = RACINE / configuration.dossier_modeles
+FICHES_DIR = RACINE / configuration.dossier_fiches
+RENDUS_DIR = RACINE / configuration.dossier_rendus
 ollama = ClientOllama(
     str(configuration.ollama_base_url),
     configuration.modele_embedding,
@@ -27,10 +29,37 @@ ollama = ClientOllama(
     tentatives=configuration.ollama_tentatives,
 )
 
+INTERVALLE_SYNCHRO_S = 10
+"""Délai maximal entre l'écriture d'une fiche par le Lot B et son apparition dans la recherche."""
+
+journal_api = logging.getLogger("uvicorn.error")
+
+
+async def synchroniser_en_continu() -> None:
+    """Indexe les nouvelles fiches (et retire les fiches supprimées) sans redémarrer l'API."""
+    while True:
+        await asyncio.sleep(INTERVALLE_SYNCHRO_S)
+        try:
+            nouvelles = await asyncio.to_thread(indexation.indexer_fiches, chargeur_fiches)
+        except Exception:  # noqa: BLE001 - une fiche illisible ne doit pas arrêter la synchronisation
+            journal_api.exception("Synchronisation des fiches impossible")
+            continue
+        if nouvelles:
+            journal_api.info("%d nouvelle(s) fiche(s) indexée(s)", nouvelles)
+
+
+@asynccontextmanager
+async def cycle_de_vie(_: FastAPI):
+    tache = asyncio.create_task(synchroniser_en_continu())
+    yield
+    tache.cancel()
+
+
 app = FastAPI(
     title="3D Gallery Search API",
     description="API de recherche sémantique pour modèles 3D",
     version="0.1.0",
+    lifespan=cycle_de_vie,
 )
 
 app.add_middleware(
@@ -57,6 +86,7 @@ app.state.embeddings = embeddings
 app.state.indexation = indexation
 app.state.recherche = ServiceRecherche(chroma, embeddings, chargeur_fiches)
 app.state.models_dir = MODELS_DIR
+app.state.rendus_dir = RENDUS_DIR
 app.state.ollama = ollama
 app.state.fiches_dir = FICHES_DIR
 app.state.chargeur_fiches = chargeur_fiches

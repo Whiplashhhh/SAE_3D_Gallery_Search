@@ -9,6 +9,7 @@ import pytest
 
 from config import Config
 from contrats import lire_journal
+from ollama.client import ReponseVide
 from semantique import FusionImpossible, SortieVueVlm, fusionner_descriptions
 
 VALIDE = json.dumps({
@@ -33,7 +34,10 @@ class FauxClient:
         self.appels.append(
             {"modele": modele, "messages": messages, "schema": schema, "images": images}
         )
-        return self.reponses.pop(0)
+        reponse = self.reponses.pop(0)
+        if isinstance(reponse, Exception):
+            raise reponse
+        return reponse
 
 
 @pytest.fixture
@@ -106,3 +110,13 @@ def test_liste_vide_refusee_sans_appel(config):
     with pytest.raises(ValueError):
         fusionner_descriptions([], client, config=config)
     assert client.appels == []
+
+
+def test_reponse_vide_puis_valide(config, descriptions):
+    # Une réponse vide (contexte épuisé par la réflexion) est relancée, pas fatale
+    client = FauxClient(ReponseVide("texte absent (done_reason=length)"), VALIDE)
+    fusionner_descriptions(descriptions, client, config=config)
+    assert len(client.appels) == 2
+    journal = lire_journal(config.chemin_journal)
+    assert [e.evenement for e in journal] == ["sortie_llm_invalide_relance"]
+    assert "vide" in journal[0].message

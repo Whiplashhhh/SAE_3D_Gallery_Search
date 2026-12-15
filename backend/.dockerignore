@@ -5,3 +5,4 @@ data/gallery.sqlite3
 data/vector_store
 data/models
 .env
+donnees

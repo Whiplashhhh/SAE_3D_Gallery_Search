@@ -1,7 +1,14 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { deleteModel, searchModels, type GalleryModel } from '../services/galleryApi'
+import ModelRender from '../components/ModelRender.vue'
+import {
+  deleteModel,
+  isRelevant,
+  relevanceLabel,
+  searchModels,
+  type GalleryModel,
+} from '../services/galleryApi'
 import './SearchResultsView.css'
 
 const route = useRoute()
@@ -12,6 +19,19 @@ const results = ref<GalleryModel[]>([])
 const loading = ref(false)
 const error = ref('')
 const deletingId = ref('')
+const showLessRelevant = ref(false)
+
+// L'API classe du meilleur au pire : les moins pertinents sont déjà à la fin.
+const relevantResults = computed(() => results.value.filter(isRelevant))
+const lessRelevantCount = computed(() => results.value.length - relevantResults.value.length)
+const visibleResults = computed(() =>
+  showLessRelevant.value ? results.value : relevantResults.value,
+)
+const toggleLabel = computed(() => {
+  if (showLessRelevant.value) return 'Masquer les modèles moins pertinents'
+  const pluriel = lessRelevantCount.value > 1 ? 's' : ''
+  return `Voir ${lessRelevantCount.value} modèle${pluriel} moins pertinent${pluriel}`
+})
 
 /** Échappe les caractères HTML spéciaux avant tout affichage via v-html. */
 function escapeHtml(value: string) {
@@ -45,6 +65,7 @@ function highlighted(value: string) {
 async function loadResults(value: string) {
   loading.value = true
   error.value = ''
+  showLessRelevant.value = false
   try {
     results.value = await searchModels(value, categorie.value)
   } catch (cause) {
@@ -77,6 +98,12 @@ function search() {
   })
 }
 
+/** Vide la requête pour afficher tout le catalogue. */
+function showCatalogue() {
+  query.value = ''
+  search()
+}
+
 /** Demande confirmation, supprime côté serveur puis retire la carte de la vue. */
 async function removeModel(model: GalleryModel) {
   if (!window.confirm(`Supprimer « ${model.title} » ? Cette action est définitive.`)) return
@@ -100,7 +127,9 @@ async function removeModel(model: GalleryModel) {
       <div class="results-top">
         <div>
           <p class="eyebrow">CATALOGUE 3D</p>
-          <h1 v-if="query">Résultats pour <em>« {{ query }} »</em></h1>
+          <h1 v-if="query">
+            Résultats pour <em>« {{ query }} »</em>
+          </h1>
           <h1 v-else>Tous les modèles</h1>
         </div>
         <form class="results-search" role="search" @submit.prevent="search">
@@ -120,53 +149,85 @@ async function removeModel(model: GalleryModel) {
 
       <div class="results-meta">
         <span v-if="loading">Chargement des résultats...</span>
-        <span v-else>{{ results.length }} modèle{{ results.length > 1 ? 's' : '' }} trouvé{{ results.length > 1 ? 's' : '' }}</span>
+        <span v-else>
+          {{ relevantResults.length }} modèle{{ relevantResults.length > 1 ? 's' : '' }} trouvé{{
+            relevantResults.length > 1 ? 's' : ''
+          }}
+        </span>
         <span class="sort-label">Triés par pertinence <span aria-hidden="true">⌄</span></span>
       </div>
 
       <p v-if="error" class="catalogue-status catalogue-error">{{ error }}</p>
-      <div v-else-if="!loading && results.length" class="product-grid results-grid">
-        <article v-for="product in results" :key="product.id" class="product-card">
-          <RouterLink
-            class="result-model-link"
-            :to="{ name: 'model-detail', params: { id: product.id } }"
+      <template v-else-if="!loading">
+        <div v-if="visibleResults.length" class="product-grid results-grid">
+          <article
+            v-for="product in visibleResults"
+            :key="product.id"
+            class="product-card"
+            :class="{ 'less-relevant': !isRelevant(product) }"
           >
-            <div class="product-image" :style="{ '--product-color': product.color }">
-              <span>{{ product.emoji }}</span>
-              <small>{{ product.category }}</small>
-            </div>
-            <div class="product-info">
-              <div>
-                <h2 v-html="highlighted(product.title)"></h2>
-                <p v-html="highlighted(product.excerpt || product.description)"></p>
-                <div class="tags">
-                  <span v-for="tag in product.tags" :key="tag" v-html="highlighted(tag)"></span>
+            <RouterLink
+              class="result-model-link"
+              :to="{ name: 'model-detail', params: { id: product.id } }"
+            >
+              <div class="product-image" :style="{ '--product-color': product.color }">
+                <ModelRender
+                  :model-id="product.id"
+                  nom="vignette"
+                  :alt="`Aperçu de ${product.title}`"
+                >
+                  <span>{{ product.emoji }}</span>
+                </ModelRender>
+                <small>{{ product.category }}</small>
+              </div>
+              <div class="product-info">
+                <div>
+                  <!-- Au-dessus du titre : sur une carte étroite, il n'y a pas la place à côté -->
+                  <span
+                    v-if="product.score !== undefined"
+                    class="match-score"
+                    :title="`Similarité : ${Math.round(product.score * 100)} %`"
+                  >
+                    {{ relevanceLabel(product.score) }}
+                  </span>
+                  <h2 v-html="highlighted(product.title)"></h2>
+                  <p v-html="highlighted(product.excerpt || product.description)"></p>
+                  <div class="tags">
+                    <span v-for="tag in product.tags" :key="tag" v-html="highlighted(tag)"></span>
+                  </div>
                 </div>
               </div>
-              <span v-if="product.score !== undefined" class="match-score">
-                {{ Math.round(product.score * 100) }}%
-              </span>
+            </RouterLink>
+            <div class="result-card-actions">
+              <button
+                class="delete-model-button"
+                type="button"
+                :disabled="deletingId === product.id"
+                @click="removeModel(product)"
+              >
+                {{ deletingId === product.id ? 'Suppression...' : 'Supprimer' }}
+              </button>
             </div>
-          </RouterLink>
-          <div class="result-card-actions">
-            <button
-              class="delete-model-button"
-              type="button"
-              :disabled="deletingId === product.id"
-              @click="removeModel(product)"
-            >
-              {{ deletingId === product.id ? 'Suppression...' : 'Supprimer' }}
-            </button>
-          </div>
-        </article>
-      </div>
+          </article>
+        </div>
 
-      <div v-else-if="!loading" class="empty-state">
-        <span class="empty-icon" aria-hidden="true">⌕</span>
-        <h2>Aucun modèle trouvé</h2>
-        <p>Essayez une autre description ou recherchez par catégorie, couleur ou objet.</p>
-        <button @click="query = ''; search()">Voir tous les modèles</button>
-      </div>
+        <div v-else class="empty-state">
+          <span class="empty-icon" aria-hidden="true">⌕</span>
+          <h2>Aucun modèle trouvé</h2>
+          <p>Essayez une autre description ou recherchez par catégorie, couleur ou objet.</p>
+          <button type="button" @click="showCatalogue">Voir tous les modèles</button>
+        </div>
+
+        <button
+          v-if="lessRelevantCount"
+          class="less-relevant-toggle"
+          type="button"
+          :aria-expanded="showLessRelevant"
+          @click="showLessRelevant = !showLessRelevant"
+        >
+          {{ toggleLabel }}
+        </button>
+      </template>
     </div>
   </main>
 </template>

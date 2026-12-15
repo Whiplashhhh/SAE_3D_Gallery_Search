@@ -74,6 +74,7 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
     app.state.chroma = chroma
     app.state.chargeur_fiches = chargeur
     app.state.models_dir = tmp_path / "models"
+    app.state.rendus_dir = tmp_path / "rendus"
     app.state.ollama = FauxOllama()
     app.state.recherche = ServiceRecherche(chroma, embeddings, chargeur)
     app.include_router(router, prefix="/api")
@@ -239,3 +240,92 @@ def test_api_refuse_une_archive_qui_tente_de_sortir_du_dossier(client: TestClien
     assert response.status_code == 400
     assert not (client.app.state.models_dir.parent / "hors_archive.obj").exists()
     assert list(client.app.state.models_dir.iterdir()) == []
+
+
+def test_api_upload_range_le_fichier_sous_son_futur_id_modele(client: TestClient, tmp_path: Path):
+    import hashlib
+
+    contenu = b"o cube\nv 0 0 0\n"
+    id_attendu = hashlib.sha256(contenu).hexdigest()[:16]
+
+    reponse = client.post("/api/models/upload", files={"fichier": ("Mon_Cube.obj", contenu)})
+
+    assert reponse.status_code == 201
+    # Même identifiant que celui que les Lots A et B donneront au modèle : la page
+    # détail retrouvera ce fichier une fois la fiche écrite
+    assert reponse.json()["id"] == id_attendu
+    assert reponse.json()["nom"] == "Mon Cube"
+    # Aucun fichier temporaire ne reste : la surveillance ne lit jamais un fichier à moitié écrit
+    assert sorted(p.name for p in (tmp_path / "models").iterdir()) == [f"{id_attendu}.obj"]
+    assert (tmp_path / "models" / f"{id_attendu}.obj").read_bytes() == contenu
+
+
+def test_api_import_groupe_donne_le_futur_id_modele_de_chaque_modele(client: TestClient):
+    import hashlib
+
+    response = client.post(
+        "/api/models/uploads",
+        files=[
+            ("fichiers", ("atelier/chaise.obj", b"v 0 0 0", "application/octet-stream")),
+            ("fichiers", ("atelier/maison.stl", b"solid maison", "application/octet-stream")),
+        ],
+    )
+
+    assert response.status_code == 201
+    # Mêmes identifiants que ceux que les Lots A et B donneront aux modèles
+    assert [modele["id"] for modele in response.json()] == [
+        hashlib.sha256(b"v 0 0 0").hexdigest()[:16],
+        hashlib.sha256(b"solid maison").hexdigest()[:16],
+    ]
+    # Le dossier temporaire (caché, ignoré par la surveillance) a disparu
+    assert [p.name for p in client.app.state.models_dir.iterdir()] == [
+        response.json()[0]["metadonnees"]["lot_import"]
+    ]
+
+
+def test_api_une_archive_zip_n_est_limitee_que_par_la_taille_d_un_import(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    # Une archive regroupe un modèle et ses textures : la limite d'un fichier isolé
+    # (50 Mo) ne s'y applique pas, seule celle de l'import entier compte
+    import src.recherche.router as module_router
+
+    contenu_zip = io.BytesIO()
+    with zipfile.ZipFile(contenu_zip, "w") as archive:
+        archive.writestr("tonneau/tonneau.obj", b"v 0 0 0\n" * 50)
+        archive.writestr("tonneau/bois.png", b"\x89PNG" + b"0" * 200)
+    monkeypatch.setattr(module_router, "TAILLE_MAX_MODELE", 100)
+
+    accepte = client.post(
+        "/api/models/uploads",
+        files=[("fichiers", ("tonneau.zip", contenu_zip.getvalue(), "application/zip"))],
+    )
+    refuse = client.post(
+        "/api/models/uploads",
+        files=[("fichiers", ("gros.obj", b"v 0 0 0\n" * 50, "application/octet-stream"))],
+    )
+
+    assert accepte.status_code == 201
+    assert refuse.status_code == 413
+    assert "gros.obj" in refuse.json()["detail"]
+
+
+def test_api_sert_la_vignette_et_les_vues_rendues_par_le_lot_a(client: TestClient, tmp_path: Path):
+    # Aperçu de tout modèle, quel que soit son format : ce que Blender a rendu (Lot A)
+    dossier = tmp_path / "rendus" / ID_CHAISE
+    dossier.mkdir(parents=True)
+    (dossier / "vignette.png").write_bytes(b"\x89PNG vignette")
+    (dossier / "face.png").write_bytes(b"\x89PNG face")
+
+    vignette = client.get(f"/api/modeles/{ID_CHAISE}/images/vignette")
+    face = client.get(f"/api/modeles/{ID_CHAISE}/images/face")
+
+    assert (vignette.status_code, vignette.content) == (200, b"\x89PNG vignette")
+    assert vignette.headers["content-type"] == "image/png"
+    assert (face.status_code, face.content) == (200, b"\x89PNG face")
+    # Vue de la fiche sans image rendue
+    assert client.get(f"/api/modeles/{ID_CHAISE}/images/droite").status_code == 404
+    # Nom hors fiche : refusé sans toucher au disque (seuls vignette et les vues sont servis)
+    assert client.get(f"/api/modeles/{ID_CHAISE}/images/manifeste_rendu").status_code == 404
+    # Modèle inconnu
+    assert client.get("/api/modeles/ffffffffffffffff/images/vignette").status_code == 404
