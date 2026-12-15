@@ -77,6 +77,11 @@ function search() {
   })
 }
 
+function showAllModels() {
+  query.value = ''
+  search()
+}
+
 /** Demande confirmation, supprime côté serveur puis retire la carte de la vue. */
 async function removeModel(model: GalleryModel) {
   if (!window.confirm(`Supprimer « ${model.title} » ? Cette action est définitive.`)) return
@@ -100,12 +105,19 @@ async function removeModel(model: GalleryModel) {
       <div class="results-top">
         <div>
           <p class="eyebrow">CATALOGUE 3D</p>
-          <h1 v-if="query">Résultats pour <em>« {{ query }} »</em></h1>
+          <h1 v-if="query">
+            Résultats pour <em>« {{ query }} »</em>
+          </h1>
           <h1 v-else>Tous les modèles</h1>
         </div>
         <form class="results-search" role="search" @submit.prevent="search">
           <span class="search-icon" aria-hidden="true">⌕</span>
-          <input v-model="query" type="search" aria-label="Modifier la recherche" />
+          <input
+            v-model="query"
+            type="search"
+            aria-label="Modifier la recherche"
+            placeholder="Rechercher un modèle 3D..."
+          />
           <select v-model="categorie" aria-label="Filtrer par catégorie">
             <option value="">Toutes les catégories</option>
             <option value="habitat">Habitat</option>
@@ -120,7 +132,11 @@ async function removeModel(model: GalleryModel) {
 
       <div class="results-meta">
         <span v-if="loading">Chargement des résultats...</span>
-        <span v-else>{{ results.length }} modèle{{ results.length > 1 ? 's' : '' }} trouvé{{ results.length > 1 ? 's' : '' }}</span>
+        <span v-else
+          >{{ results.length }} modèle{{ results.length > 1 ? 's' : '' }} trouvé{{
+            results.length > 1 ? 's' : ''
+          }}</span
+        >
         <span class="sort-label">Triés par pertinence <span aria-hidden="true">⌄</span></span>
       </div>
 
@@ -165,7 +181,7 @@ async function removeModel(model: GalleryModel) {
         <span class="empty-icon" aria-hidden="true">⌕</span>
         <h2>Aucun modèle trouvé</h2>
         <p>Essayez une autre description ou recherchez par catégorie, couleur ou objet.</p>
-        <button @click="query = ''; search()">Voir tous les modèles</button>
+        <button @click="showAllModels">Voir tous les modèles</button>
       </div>
     </div>
   </main>

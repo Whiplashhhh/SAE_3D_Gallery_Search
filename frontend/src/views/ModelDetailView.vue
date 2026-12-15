@@ -76,7 +76,18 @@ watch(
             <h1>{{ model.title }}</h1>
             <p class="detail-description">{{ model.description }}</p>
           </div>
-          <span class="detail-state">{{ model.fichier_3d_disponible ? 'Aperçu 3D' : 'Fiche modèle' }}</span>
+          <div class="detail-header-actions">
+            <span class="detail-state">
+              {{ model.fichier_3d_disponible ? 'Aperçu 3D' : 'Fiche modèle' }}
+            </span>
+            <a
+              v-if="model.fichier_3d_disponible"
+              class="download-model-link"
+              :href="`/api/modeles/${encodeURIComponent(model.id)}/telecharger`"
+            >
+              Télécharger
+            </a>
+          </div>
         </header>
 
         <section

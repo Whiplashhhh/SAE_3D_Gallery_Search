@@ -1,3 +1,6 @@
+from datetime import datetime
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -24,6 +27,28 @@ class ModeleInfo(BaseModel):
     id: str
     nom: str
     metadonnees: dict
+
+
+class EtapeImportation(BaseModel):
+    id: str
+    titre: str
+    statut: Literal["terminee", "en_attente", "a_venir"]
+
+
+class ImportationProgression(BaseModel):
+    id: str
+    date_creation: datetime
+    statut: Literal["en_attente_traitement"]
+    nombre_modeles: int
+    fichiers_modeles: list[str]
+    etapes: list[EtapeImportation]
+    message: str
+
+
+class ImportationReponse(BaseModel):
+    importation: ImportationProgression
+    modeles: list[ModeleInfo]
+
 
 class DescriptionVueInfo(BaseModel):
     nom: str

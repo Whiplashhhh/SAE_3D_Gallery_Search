@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref } from 'vue'
+import { RouterLink } from 'vue-router'
 import { uploadModels } from '../services/galleryApi'
 import './AddModelView.css'
 
@@ -24,6 +25,7 @@ const acceptedFormats = [...modelFormats, ...archiveFormats, ...acceptedResource
 const previewFormats = ['.obj', '.gltf', '.glb', '.stl']
 const selectedFiles = ref<File[]>([])
 const uploading = ref(false)
+const uploadProgress = ref<number | null>(null)
 const uploaded = ref(false)
 const dragging = ref(false)
 const error = ref('')
@@ -41,6 +43,12 @@ const selectedFile = computed(
       previewFormats.includes(`.${file.name.split('.').pop()?.toLocaleLowerCase()}`),
     ) || null,
 )
+const hasModelOrArchive = computed(() =>
+  selectedFiles.value.some((file) => {
+    const extension = `.${file.name.split('.').pop()?.toLocaleLowerCase()}`
+    return modelFormats.includes(extension) || archiveFormats.includes(extension)
+  }),
+)
 const supportingFiles = computed(() =>
   selectedFiles.value.filter((file) => file !== selectedFile.value),
 )
@@ -49,12 +57,25 @@ const fileLabel = computed(() =>
     ? `${selectedFiles.value.length} fichier(s) sélectionné(s)`
     : 'Choisir des fichiers 3D ou une archive ZIP',
 )
+const selectedFolders = computed(() => {
+  const counts = new Map<string, number>()
+  for (const file of selectedFiles.value) {
+    const chemin = file.webkitRelativePath
+    const separateur = chemin.indexOf('/')
+    if (separateur < 1) continue
+    const dossier = chemin.slice(0, separateur)
+    counts.set(dossier, (counts.get(dossier) || 0) + 1)
+  }
+  return Array.from(counts, ([nom, nombreFichiers]) => ({ nom, nombreFichiers }))
+})
+const importationCreee = ref('')
 
 function setSelectedFiles(files: File[]) {
   error.value = ''
   success.value = ''
   warning.value = ''
   uploaded.value = false
+  importationCreee.value = ''
 
   if (!files.length) {
     selectedFiles.value = []
@@ -103,6 +124,33 @@ function handleDrop(event: DragEvent) {
   }
 }
 
+function removeSelectedFile(index: number) {
+  selectedFiles.value = selectedFiles.value.filter((_, fileIndex) => fileIndex !== index)
+  uploaded.value = false
+  success.value = ''
+  warning.value = ''
+  error.value =
+    selectedFiles.value.length && !hasModelOrArchive.value
+      ? 'Gardez au moins un modèle 3D ou une archive ZIP dans la sélection.'
+      : ''
+}
+
+function removeSelectedFolder(nomDossier: string) {
+  selectedFiles.value = selectedFiles.value.filter(
+    (file) =>
+      file.webkitRelativePath !== nomDossier &&
+      !file.webkitRelativePath.startsWith(`${nomDossier}/`),
+  )
+  uploaded.value = false
+  success.value = ''
+  warning.value = ''
+  importationCreee.value = ''
+  error.value =
+    selectedFiles.value.length && !hasModelOrArchive.value
+      ? 'Gardez au moins un modèle 3D ou une archive ZIP dans la sélection.'
+      : ''
+}
+
 /**
  * Envoie le lot puis indique qu'il reste à traiter par les Lots A et B
  * avant que le Lot C puisse l'indexer et le rendre recherchable.
@@ -114,16 +162,22 @@ async function submit() {
   }
 
   uploading.value = true
+  uploadProgress.value = 0
   error.value = ''
   success.value = ''
+  importationCreee.value = ''
   try {
-    const modeles = await uploadModels(selectedFiles.value)
-    success.value = `${modeles.length} modèle(s) détecté(s) dans les fichiers contrôlés. Ils apparaîtront dans le catalogue après leur traitement par les Lots A et B.`
+    const resultat = await uploadModels(selectedFiles.value, (percentage) => {
+      uploadProgress.value = percentage
+    })
+    importationCreee.value = resultat.importation.id
+    success.value = `${resultat.modeles.length} modèle(s) reçu(s). Consultez le détail pour voir les prochaines étapes.`
     uploaded.value = true
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "Impossible d'ajouter le modèle."
   } finally {
     uploading.value = false
+    uploadProgress.value = null
   }
 }
 </script>
@@ -179,10 +233,56 @@ async function submit() {
           @change="handleSelection"
         />
 
+        <ul
+          v-if="selectedFolders.length"
+          class="selected-file-list"
+          aria-label="Dossiers sélectionnés"
+        >
+          <li v-for="folder in selectedFolders" :key="folder.nom">
+            <span class="selected-file-name">
+              {{ folder.nom }} ({{ folder.nombreFichiers }} fichier(s))
+            </span>
+            <button
+              class="remove-selected-file"
+              type="button"
+              :aria-label="`Retirer le dossier ${folder.nom}`"
+              :disabled="uploading || uploaded"
+              @click="removeSelectedFolder(folder.nom)"
+            >
+              Retirer le dossier
+            </button>
+          </li>
+        </ul>
+
+        <ul
+          v-if="selectedFiles.length"
+          class="selected-file-list"
+          aria-label="Fichiers sélectionnés"
+        >
+          <li
+            v-for="(file, index) in selectedFiles"
+            :key="`${file.webkitRelativePath || file.name}-${index}`"
+          >
+            <span class="selected-file-name" :title="file.webkitRelativePath || file.name">
+              {{ file.webkitRelativePath || file.name }}
+            </span>
+            <button
+              v-if="!uploaded"
+              class="remove-selected-file"
+              type="button"
+              :aria-label="`Retirer ${file.webkitRelativePath || file.name} de la sélection`"
+              :disabled="uploading"
+              @click="removeSelectedFile(index)"
+            >
+              Retirer
+            </button>
+          </li>
+        </ul>
+
         <button
           class="upload-button"
           type="submit"
-          :disabled="uploading || uploaded || !selectedFiles.length"
+          :disabled="uploading || uploaded || !hasModelOrArchive"
         >
           <span v-if="uploading" class="upload-spinner" aria-hidden="true"></span>
           <span>{{
@@ -199,6 +299,13 @@ async function submit() {
         <p v-if="success" class="upload-message upload-success" role="status" aria-live="polite">
           {{ success }}
         </p>
+        <RouterLink
+          v-if="importationCreee"
+          class="importation-link"
+          :to="{ name: 'indexation-detail', params: { id: importationCreee } }"
+        >
+          Voir l’avancement de cette importation
+        </RouterLink>
       </form>
 
       <section v-if="selectedFile" class="preview-section" aria-labelledby="preview-heading">
@@ -227,8 +334,21 @@ async function submit() {
         </p>
       </div>
       <p v-if="uploading" class="upload-progress" role="status" aria-live="polite">
-        Vérification des fichiers et envoi en cours. Cela peut prendre un moment pour les archives.
+        {{
+          uploadProgress === 100
+            ? 'Envoi terminé, vérification du lot en cours...'
+            : uploadProgress === null
+              ? 'Envoi des fichiers en cours...'
+              : `Envoi des fichiers : ${uploadProgress} %`
+        }}
       </p>
+      <progress
+        v-if="uploading && uploadProgress !== null"
+        class="upload-progress-bar"
+        max="100"
+        :value="uploadProgress"
+        aria-label="Progression du transfert des fichiers"
+      />
     </section>
   </main>
 </template>

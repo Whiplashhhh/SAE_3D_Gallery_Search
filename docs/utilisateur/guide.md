@@ -3,8 +3,9 @@
 ## Ouvrir la galerie
 
 Démarrez les services avec `docker compose up --build`, puis ouvrez
-<http://localhost:8080>. La page d'accueil présente jusqu'à trois modèles et des suggestions de
-recherche. **Voir le catalogue** ouvre la liste complète.
+<http://localhost:8080>. La page d'accueil présente les trois derniers modèles importés et indexés,
+avec un lien vers leur fiche, ainsi que des suggestions de recherche. **Voir le catalogue** ouvre
+la liste complète.
 
 ## Rechercher un modèle
 
@@ -22,7 +23,11 @@ La page `/modeles/{id}` présente le titre, la catégorie, la description global
 de chaque vue et les divergences détectées entre les vues. Si le backend dispose du fichier 3D
 correspondant, un aperçu interactif est également proposé.
 
-Les seeds fournis sont des fiches sémantiques sans fichier source 3D; leur aperçu est donc absent.
+Les modèles importés proposent aussi un bouton **Télécharger** : il restitue le ZIP d'origine si
+le modèle venait d'une archive, ou le fichier 3D si celui-ci avait été envoyé seul. Les fichiers
+et archives reçus sont conservés dans le volume Docker persistant du backend. Les seeds fournis
+sont des fiches sémantiques sans fichier source 3D; leur aperçu et leur téléchargement sont donc
+absents.
 
 ## Ajouter un modèle
 
@@ -36,6 +41,10 @@ L'envoi vérifie les extensions, la taille et l'intégrité des archives, puis s
 Il ne valide pas encore la géométrie avec Blender et ne génère pas les vues ou fiches sémantiques.
 Le modèle ne sera pas dans les résultats avant son traitement par les Lots A et B puis son
 indexation.
+
+La progression réelle du transfert est affichée pendant l'envoi. Après réception, le suivi indique
+les étapes terminées et celles en attente. L'état reste accessible depuis la page d'accueil et son
+détail précise que les Lots A et B doivent encore être lancés manuellement.
 
 ## Vérifier les services
 
