@@ -25,7 +25,8 @@ class FileHandler :
 
     @staticmethod
     def extract_files(folder_path: str) -> list[str] :
-        """Retourne les chemins complets des modèles 3D trouvés dans le dossier (récursif)."""
+        """Retourne les chemins complets des modèles 3D trouvés dans le dossier (récursif),
+        triés : os.walk suit l'ordre du système de fichiers, qui change d'une machine à l'autre."""
 
         valid_files: list[str] = []
 
@@ -34,7 +35,7 @@ class FileHandler :
                 if file.lower().endswith(EXTENSIONS_MODELES) :
                     valid_files.append(os.path.join(root, file))
 
-        return valid_files
+        return sorted(valid_files)
 
 
 

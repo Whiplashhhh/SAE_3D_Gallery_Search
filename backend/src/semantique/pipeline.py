@@ -12,7 +12,7 @@ en sautant les modèles qui ont déjà leur fiche
 """
 
 import time
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -151,16 +151,20 @@ def indexer_rendus(
     *,
     config: Config | None = None,
     racine: Path = RACINE,
+    ignorer: Collection[Path] = (),
 ) -> BilanIndexation:
     """Indexe chaque manifeste de dossier_rendus qui n'a pas encore de fiche.
 
     Un manifeste illisible ou un modèle en échec est journalisé puis compté
-    dans le bilan : il n'arrête pas les autres.
+    dans le bilan : il n'arrête pas les autres. Les manifestes de ignorer
+    (échecs d'un passage précédent) ne sont ni retentés ni comptés.
     """
     config = config or obtenir_config()
     bilan = BilanIndexation()
 
     for chemin_manifeste in sorted((racine / config.dossier_rendus).glob(f"*/{NOM_MANIFESTE}")):
+        if chemin_manifeste in ignorer:
+            continue
         try:
             manifeste = charger_manifeste(chemin_manifeste)
         except (ContratInvalide, OSError) as erreur:

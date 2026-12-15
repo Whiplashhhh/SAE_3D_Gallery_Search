@@ -129,7 +129,11 @@ export async function uploadModels(files: File[]): Promise<ApiModelInfo[]> {
     body: formData,
   })
   if (!response.ok) {
-    let detail = `L'API a répondu avec le statut ${response.status}.`
+    // Un 413 sans JSON vient de Nginx, qui refuse la requête avant qu'elle atteigne l'API
+    let detail =
+      response.status === 413
+        ? "L'import est trop volumineux : il ne doit pas dépasser 200 Mo."
+        : `L'API a répondu avec le statut ${response.status}.`
     try {
       const body = (await response.json()) as { detail?: string }
       if (body.detail) detail = body.detail

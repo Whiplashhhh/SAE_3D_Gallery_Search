@@ -131,3 +131,17 @@ def test_dossier_des_rendus_absent(config, tmp_path):
     bilan = indexer_rendus(FauxClient(), config=config, racine=tmp_path)
 
     assert (bilan.indexes, bilan.sautes, bilan.echecs) == ([], [], [])
+
+
+def test_les_manifestes_ignores_ne_sont_pas_retentes(config, tmp_path):
+    # La surveillance continue passe ses échecs ici : un modèle en échec ne relance
+    # pas le serveur Ollama à chaque passage
+    deja_en_echec = rendre(tmp_path, config, "aa" * 32, avec_images=False)
+    valide = rendre(tmp_path, config, "bb" * 32)
+    client = FauxClient()
+
+    bilan = indexer_rendus(client, config=config, racine=tmp_path, ignorer={deja_en_echec})
+
+    assert (bilan.indexes, bilan.sautes, bilan.echecs) == ([valide], [], [])
+    assert client.nb_embed == 1
+    assert lire_journal(config.chemin_journal) == []
