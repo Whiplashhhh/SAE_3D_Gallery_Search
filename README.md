@@ -6,6 +6,8 @@ SAÉ « Application intelligente » - BUT 3 Informatique.
 
 Recherche de modèles 3D en langage naturel.
 
+📖 **Documentation** : <https://whiplashhhh.github.io/SAE_3D_Gallery_Search/>
+
 ---
 
 ## 1. Ce que fait le logiciel

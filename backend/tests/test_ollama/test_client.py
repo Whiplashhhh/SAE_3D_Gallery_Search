@@ -40,31 +40,70 @@ def test_embed_relance_en_cas_de_json_invalide():
     client._client.close()
 
 
-def test_chat_envoie_le_schema_et_les_images():
-    import json
-
-    def gestionnaire(request: httpx.Request) -> httpx.Response:
-        body = json.loads(request.content.decode("utf-8"))
-        assert request.url.path == "/api/chat"
-        assert body["model"] == "llama3.1"
-        assert body["images"] == ["base64-1"]
-        assert body["format"]["properties"]["reponse"]["type"] == "string"
-        return httpx.Response(200, json={"message": {"content": "ok"}})
-
-    client = ClientOllama(
+def client_chat(gestionnaire):
+    return ClientOllama(
         "http://localhost:11434",
         "embeddinggemma",
         timeout_s=1,
         tentatives=1,
         http_client=httpx.Client(transport=httpx.MockTransport(gestionnaire)),
     )
-    reponse = client.chat(
+
+
+def test_chat_envoie_le_schema_et_les_images_dans_le_dernier_message():
+    import base64
+    import json
+
+    def gestionnaire(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        assert request.url.path == "/api/chat"
+        assert body["model"] == "llama3.1"
+        assert body["format"]["properties"]["reponse"]["type"] == "string"
+        # Ollama attend les images en base64 dans le message, pas à la racine
+        assert "images" not in body
+        assert "images" not in body["messages"][0]
+        assert body["messages"][-1]["images"] == [base64.b64encode(b"png").decode("ascii")]
+        return httpx.Response(200, json={"message": {"role": "assistant", "content": "ok"}})
+
+    client = client_chat(gestionnaire)
+    messages = [
+        {"role": "system", "content": "consignes"},
+        {"role": "user", "content": "bonjour"},
+    ]
+    texte = client.chat(
         "llama3.1",
-        [{"role": "user", "content": "bonjour"}],
+        messages,
         schema={"type": "object", "properties": {"reponse": {"type": "string"}}},
-        images=["base64-1"],
+        images=[b"png"],
     )
-    assert reponse["message"]["content"] == "ok"
+    # chat() renvoie le texte de la réponse (D28)
+    assert texte == "ok"
+    # La liste reçue n'est pas modifiée
+    assert "images" not in messages[-1]
+    client._client.close()
+
+
+def test_chat_sans_image_n_ajoute_pas_de_cle_images():
+    import json
+
+    def gestionnaire(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        assert all("images" not in message for message in body["messages"])
+        return httpx.Response(200, json={"message": {"content": "ok"}})
+
+    client = client_chat(gestionnaire)
+    assert client.chat("llama3.1", [{"role": "user", "content": "bonjour"}]) == "ok"
+    client._client.close()
+
+
+@pytest.mark.parametrize(
+    "reponse",
+    [{}, {"message": {}}, {"message": {"content": ""}}, {"message": {"content": "  "}}],
+)
+def test_chat_reponse_sans_texte_leve_exception_metier(reponse):
+    client = client_chat(lambda request: httpx.Response(200, json=reponse))
+    with pytest.raises(OllamaErreur):
+        client.chat("llama3.1", [{"role": "user", "content": "bonjour"}])
     client._client.close()
 
 
