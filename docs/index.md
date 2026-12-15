@@ -1,8 +1,9 @@
 # 3D Gallery Search
 
 3D Gallery Search est une galerie de modèles 3D où l'on peut chercher en langage naturel.
-L'application associe une interface Vue 3, une API FastAPI, ChromaDB et Ollama pour vectoriser
-les fiches du catalogue et les requêtes.
+Blender rend chaque modèle sous plusieurs vues (Lot A), un modèle de vision et un LLM en écrivent
+la description (Lot B), puis une API FastAPI et ChromaDB la rendent cherchable depuis une
+interface Vue 3 (Lot C). Les modèles d'IA tournent sur un serveur Ollama distant.
 
 ## Démarrer rapidement
 
@@ -12,24 +13,25 @@ Depuis la racine du dépôt, avec Docker Desktop et Docker Compose installés :
 docker compose up --build
 ```
 
-Ouvrez ensuite <http://localhost:8080>. Au premier démarrage, Docker télécharge Ollama et le
-modèle d'embedding `embeddinggemma`; cette étape peut prendre plusieurs minutes.
+Il faut au préalable un fichier `.env` (copie de `.env.example`) qui désigne le serveur Ollama
+distant. Ouvrez ensuite <http://localhost:8080>. Au premier démarrage, Docker télécharge les images
+et Blender ; cette étape peut prendre plusieurs minutes.
 
-Consultez [Installation & déploiement](technique/deploiement.md) pour les commandes, les volumes
-persistants et le dépannage.
+Consultez [Installation & déploiement](technique/deploiement.md) pour les commandes, les données
+persistantes et le dépannage.
 
 ## Fonctionnalités disponibles
 
-- Chercher des fiches de modèles et consulter leur pertinence.
-- Ouvrir une fiche détaillée avec la description générale, les descriptions par vue et les
-  divergences signalées.
-- Afficher un aperçu 3D sur la page détail lorsqu'un fichier source est disponible.
-- Importer un fichier `.obj`, `.gltf` ou `.stl` (50 Mo maximum). L'import sauvegarde le fichier,
-  mais ne lance pas encore les Lots A et B : il n'est pas recherchable avant la création et
-  l'indexation de sa fiche.
+- Chercher un modèle en langage naturel : les résultats portent un niveau de pertinence, et les
+  moins pertinents s'affichent à la demande.
+- Ouvrir une fiche détaillée : description générale, vues rendues par Blender avec leur
+  description, divergences entre les vues, et aperçu 3D interactif quand le format le permet.
+- Importer des modèles (`.obj`, `.gltf`, `.glb`, `.stl`, `.fbx`), seuls, par dossier ou en archive
+  `.zip` avec leurs textures : ils sont rendus, décrits et indexés automatiquement en quelques
+  minutes.
 
-Le jeu de démonstration comprend cinq fiches : chaise, maison, voiture, arbre et épée. Le
-conteneur backend leur attribue des embeddings Ollama au premier démarrage.
+Cinq fiches de démonstration (chaise, maison, voiture, arbre, épée) peuvent être chargées à la
+demande pour essayer la recherche.
 
 ## Architecture
 
@@ -38,8 +40,10 @@ flowchart LR
     U[Utilisateur] --> F[Vue 3 / Nginx]
     F -->|/api| A[FastAPI]
     A --> C[ChromaDB]
-    A --> O[Ollama / embeddinggemma]
     A --> D[Fiches JSON]
+    I[Indexeur : Blender + Lot B] --> D
+    I --> O[Ollama distant]
+    A --> O
 ```
 
 Les services et leurs échanges sont décrits dans [Architecture](technique/architecture.md).

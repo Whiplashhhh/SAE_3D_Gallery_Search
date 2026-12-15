@@ -2,63 +2,78 @@
 
 ## Vue d'ensemble
 
-Le dépôt est organisé en trois parties :
+`docker compose up` démarre toute l'application. Les trois lots tournent dans trois services qui
+ne communiquent que par les fichiers de `donnees/`, monté depuis la machine hôte :
 
-- **Frontend** — application Vue 3 et TypeScript. En production, Nginx sert les fichiers statiques
-  et transmet les requêtes `/api` au backend.
-- **Backend** — API FastAPI. Elle charge et valide les fiches Pydantic, interroge ChromaDB et
-  utilise le client HTTP Ollama pour vectoriser les requêtes.
-- **Ollama** — service local exécuté dans Docker Compose. Le modèle `embeddinggemma` fournit les
-  vecteurs utilisés par la recherche.
+- **`indexeur`** (Lots A et B) — surveille `donnees/modeles/`. Blender (dans l'image) rend chaque
+  nouveau modèle, puis le VLM et le LLM du serveur Ollama distant écrivent sa fiche.
+- **`backend`** (Lot C) — API FastAPI. Elle indexe les fiches dans ChromaDB, vectorise les requêtes
+  avec le modèle d'embedding du serveur Ollama et sert les fiches, les images rendues et les
+  fichiers 3D.
+- **`frontend`** — application Vue 3 et TypeScript servie par Nginx, qui transmet `/api` au
+  backend.
+
+Aucun Ollama n'est lancé en local : tous les modèles d'IA sont appelés sur le serveur distant
+désigné par `OLLAMA_BASE_URL` dans `.env`.
 
 ```mermaid
 flowchart TD
     B[Navigateur] -->|HTTP : 8080| N[Nginx / Vue 3]
-    N -->|/api/*| API[FastAPI : 8000]
-    API --> F[Chargeur de fiches JSON]
-    API --> C[(ChromaDB persistant)]
-    API -->|POST /api/embed| O[Ollama : 11434]
-    F --> S[Seeds JSON du dépôt]
+    N -->|/api/*| API[backend : FastAPI]
+    API -->|téléversement| M[(donnees/modeles)]
+    M --> I[indexeur]
+    I -->|Lot A : Blender| R[(donnees/rendus)]
+    R -->|Lot B : VLM puis LLM| FI[(donnees/fiches)]
+    FI -->|toutes les 10 s| API
+    API --> C[(donnees/chroma)]
+    I -->|/api/chat, /api/embed| O[Ollama distant]
+    API -->|/api/embed| O
 ```
 
-Le port Ollama publié par Compose est limité à `127.0.0.1` sur l'hôte. Le backend utilise le nom
-de service Docker `ollama` pour communiquer avec lui.
+## Du modèle à la fiche (service `indexeur`)
 
-## Démarrage et données de démonstration
+`backend/scripts/surveiller_modeles.py` fait un passage toutes les 10 secondes :
 
-Au démarrage, `backend/scripts/preparer_donnees_demo.py` copie les cinq fiches de
-`backend/seed/fiches/` vers le dossier de données du backend. Le script génère les embeddings des
-descriptions avec Ollama et valide chaque fiche avant son écriture atomique. Le backend indexe
-ensuite les fiches validées dans ChromaDB.
+1. Il liste les modèles de `donnees/modeles/` (`.obj`, `.gltf`, `.glb`, `.stl`, `.fbx`). Une archive
+   `.zip` déposée à la racine est dézippée une fois, dans un dossier du même nom. Les chemins
+   cachés (commençant par `.`) sont ignorés : l'API y prépare les imports en cours.
+2. **Lot A** : Blender rend chaque modèle sans rendu dans `donnees/rendus/<id_modele>/` (vues,
+   vignette et `manifeste_rendu.json`). Dans le conteneur, le rendu se fait avec Cycles sur CPU
+   (`MOTEUR_RENDU=CYCLES`), EEVEE demandant une carte graphique.
+3. **Lot B** : chaque manifeste sans fiche est décrit vue par vue par le VLM, les descriptions sont
+   fusionnées par le LLM, puis vectorisées. La fiche est écrite d'un bloc dans `donnees/fiches/`.
 
-Les fiches et l'index sont conservés dans le volume Docker `backend-data`; les modèles Ollama sont
-conservés dans `ollama-models`. Un `docker compose down` n'efface pas ces volumes.
+`id_modele` est formé des 16 premiers caractères du SHA-256 du fichier du modèle : un même fichier
+garde le même identifiant, et ce qui est déjà rendu ou décrit n'est pas refait. Un modèle en échec
+est noté dans `donnees/journal/indexation.jsonl` et n'est plus retenté avant le redémarrage du
+service, pour ne pas occuper le serveur Ollama partagé.
 
-## Recherche et fiche détaillée
+## Recherche (service `backend`)
 
-1. Le frontend envoie la requête à `GET /api/recherche`; l'API accepte aussi une requête JSON
-   avec `POST /api/recherche`.
-2. Le backend vectorise le texte avec Ollama, puis demande à ChromaDB les résultats classés.
-3. Les identifiants retournés sont résolus en fiches JSON; chaque résultat contient `extrait`,
-   un extrait de 200 caractères maximum de la description globale indexée.
-4. Le lien d'un résultat ouvre `/modeles/:id`. La page appelle `GET /api/modeles/{id}` et affiche
-   les détails de la fiche; si un fichier 3D est disponible, elle le récupère avec
-   `GET /api/modeles/{id}/fichier`.
+1. Au démarrage puis toutes les 10 secondes, l'API ajoute à ChromaDB les fiches nouvelles et retire
+   les vecteurs des fiches supprimées : une fiche devient cherchable sans redémarrage.
+2. Le frontend envoie la requête à `POST /api/recherche`. Le backend la vectorise avec Ollama, puis
+   ChromaDB renvoie les fiches les plus proches (similarité cosinus).
+3. Le frontend affiche d'emblée les résultats d'au moins 30 % de similarité, avec un niveau de
+   pertinence plutôt qu'un pourcentage ; les autres sont accessibles par un bouton.
 
-Les fiches de démonstration ne contiennent pas de fichier 3D : leur page détail présente les
-descriptions par vue et les divergences, mais pas de modèle interactif.
+## Page détail et aperçus
 
-## Limites du flux d'import
+La page `/modeles/:id` appelle `GET /api/modeles/{id}`. Elle affiche :
 
-La page d'ajout accepte les formats OBJ, GLTF et STL et sauvegarde le fichier. Le traitement
-multi-vues (Lot A), la génération d'une fiche sémantique (Lot B) et l'indexation automatique de
-ce nouveau fichier ne sont pas encore déclenchés par l'import.
+- les **images rendues par Blender** (`GET /api/modeles/{id}/images/{nom}`) avec la description
+  que le VLM en a faite. Elles existent pour tout modèle traité, quel que soit son format, textures
+  comprises ; la vignette sert aussi d'image aux cartes de résultat ;
+- un **aperçu 3D interactif** lorsque le fichier est lisible par le navigateur (OBJ, STL, glTF
+  téléversés seuls), via `GET /api/modeles/{id}/fichier`. Un FBX ou un modèle importé dans une
+  archive n'a que ses images rendues.
 
 ## Points d'entrée
 
-- `backend/main.py` — assemblage de l'API, des services et de ChromaDB.
+- `docker-compose.yml` et `backend/Dockerfile` — services et images (`api`, `indexeur` avec Blender).
+- `backend/scripts/surveiller_modeles.py` — boucle du service `indexeur` (Lots A puis B).
+- `backend/src/rendu/` — rendu Blender (Lot A).
+- `backend/src/semantique/pipeline.py` — description et vectorisation (Lot B).
+- `backend/main.py` — assemblage de l'API, de ChromaDB et de la synchronisation des fiches.
 - `backend/src/recherche/router.py` — routes HTTP du Lot C.
-- `backend/src/recherche/service_recherche.py` — orchestration recherche/embeddings.
-- `backend/src/recherche/chargeur_fiches.py` — chargement et validation des fiches.
-- `frontend/src/services/galleryApi.ts` — appels API du frontend.
-- `docker-compose.yml` — services Ollama, backend et frontend.
+- `frontend/src/services/galleryApi.ts` — appels API et seuil de pertinence du frontend.
