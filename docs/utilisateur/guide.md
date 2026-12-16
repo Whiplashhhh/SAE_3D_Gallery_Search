@@ -27,10 +27,10 @@ rendue par Blender avec la description qu'en a faite le modèle de vision, et le
 détectées entre les vues. Ces images existent pour tous les formats, textures comprises.
 
 Les modèles importés proposent aussi un bouton **Télécharger** : il restitue le ZIP d'origine si
-le modèle venait d'une archive, ou le fichier 3D si celui-ci avait été envoyé seul. Les fichiers
-et archives reçus sont conservés dans le volume Docker persistant du backend. Les seeds fournis
-sont des fiches sémantiques sans fichier source 3D; leur aperçu et leur téléchargement sont donc
-absents.
+le modèle venait d'une archive, ou le fichier 3D si celui-ci avait été envoyé seul. Les fichiers et
+archives reçus sont conservés dans `donnees/` sur la machine hôte. Les seeds fournis sont des fiches
+sémantiques sans fichier source 3D; leur aperçu et leur téléchargement sont donc absents.
+
 Si le fichier 3D est lisible par le navigateur (OBJ, STL ou glTF téléversé seul), un aperçu
 interactif est également proposé. Les fiches de démonstration n'ont ni fichier ni rendu : seules
 leurs descriptions s'affichent.
@@ -48,9 +48,14 @@ Le rendu par Blender, la description puis l'indexation démarrent automatiquemen
 apparaît dans le catalogue après quelques minutes. Un modèle que Blender ne peut pas ouvrir est
 noté dans le journal (voir la [FAQ](faq.md)).
 
-La progression réelle du transfert est affichée pendant l'envoi. Après réception, le suivi indique
-les étapes terminées et celles en attente. L'état reste accessible depuis la page d'accueil et son
-détail précise que les Lots A et B doivent encore être lancés manuellement.
+La progression du transfert est affichée pendant l'envoi. Après réception, la page d'accueil affiche
+le lot importé : cliquez dessus pour consulter le détail. Les étapes se rafraîchissent
+automatiquement pendant le traitement et indiquent leur durée, les modèles traités et, pour les
+appels Ollama, les tokens d'entrée et de sortie. Blender et l'indexation Chroma ne consomment pas de
+tokens IA.
+
+Le traitement est automatique avec Docker Compose : le service `indexeur` exécute les Lots A/B, puis
+l'API indexe les fiches (Lot C). Un dépôt direct dans `donnees/modeles/` est également surveillé.
 
 ## Vérifier les services
 
