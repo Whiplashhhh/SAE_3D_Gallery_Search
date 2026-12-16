@@ -172,8 +172,6 @@ async function submit() {
     })
     importationCreee.value = resultat.importation.id
     success.value = `${resultat.modeles.length} modèle(s) reçu(s). Consultez le détail pour voir les prochaines étapes.`
-    const modeles = await uploadModels(selectedFiles.value)
-    success.value = `${modeles.length} modèle(s) détecté(s) dans les fichiers contrôlés. Leur rendu puis leur description démarrent automatiquement : ils apparaîtront dans le catalogue d'ici quelques minutes.`
     uploaded.value = true
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "Impossible d'ajouter le modèle."

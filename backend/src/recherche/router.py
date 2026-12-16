@@ -278,13 +278,6 @@ async def upload_model(
             status_code=413, detail="Le fichier ne doit pas dépasser 50 Mo."
         )
 
-    identifiant = f"upload-{uuid4().hex}"
-    chemin = models_dir / f"{identifiant}{extension}"
-    chemin.write_bytes(contenu)
-    nom = (
-        Path(nom_original).stem.replace("_", " ").replace("-", " ").strip()
-        or identifiant
-    )
     identifiant = hashlib.sha256(contenu).hexdigest()[:16]
     models_dir.mkdir(parents=True, exist_ok=True)
     # Écriture atomique : l'extension .tmp n'est pas un format 3D, la surveillance du
@@ -292,7 +285,10 @@ async def upload_model(
     temporaire = models_dir / f".{identifiant}{extension}.tmp"
     temporaire.write_bytes(contenu)
     temporaire.replace(models_dir / f"{identifiant}{extension}")
-    nom = Path(nom_original).stem.replace("_", " ").replace("-", " ").strip() or identifiant
+    nom = (
+        Path(nom_original).stem.replace("_", " ").replace("-", " ").strip()
+        or identifiant
+    )
     return ModeleInfo(
         id=identifiant,
         nom=nom,
@@ -527,27 +523,6 @@ def obtenir_importation(
         if importation.id == identifiant:
             return importation
     raise HTTPException(status_code=404, detail="importation introuvable")
-        # Futur id_modele de chaque modèle (16 premiers caractères du sha256, règle des contrats)
-        identifiants = [
-            hashlib.sha256(Path(chemin).read_bytes()).hexdigest()[:16] for chemin in chemins_modeles
-        ]
-        contenu.replace(dossier_final)
-
-    return [
-        ModeleInfo(
-            id=identifiant,
-            nom=Path(chemin).stem.replace("_", " ").replace("-", " ").strip(),
-            metadonnees={
-                "nom": Path(chemin).stem.replace("_", " ").replace("-", " ").strip(),
-                "categorie": "import",
-                "format_fichier": Path(chemin).suffix[1:].lower(),
-                "fichier_source": chemin,
-                "lot_import": identifiant_lot,
-                "indexation": "rendu (Lot A) puis description (Lot B) en cours",
-            },
-        )
-        for identifiant, chemin in zip(identifiants, chemins_relatifs, strict=True)
-    ]
 
 
 @router.get("/models", response_model=list[ModeleInfo])
@@ -649,6 +624,8 @@ def telecharger_modele(
     if fichier is None:
         raise HTTPException(status_code=404, detail="fichier 3D indisponible")
     return FileResponse(fichier, filename=fichier.name)
+
+
 @router.get("/modeles/{id}/images/{nom}")
 def get_image_modele(
     id: str,

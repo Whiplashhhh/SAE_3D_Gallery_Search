@@ -13,7 +13,7 @@ en sautant les modèles qui ont déjà leur fiche
 
 import logging
 import time
-from collections.abc import Collection, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TypeVar
@@ -248,7 +248,9 @@ def indexer_rendus(
     config = config or obtenir_config()
     bilan = BilanIndexation()
 
-    for chemin_manifeste in sorted((racine / config.dossier_rendus).glob(f"*/{NOM_MANIFESTE}")):
+    for chemin_manifeste in sorted(
+        (racine / config.dossier_rendus).glob(f"*/{NOM_MANIFESTE}")
+    ):
         if chemin_manifeste in ignorer:
             continue
         try:

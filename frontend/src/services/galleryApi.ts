@@ -206,21 +206,6 @@ export async function listImportations(): Promise<ImportationProgression[]> {
 /** Récupère le détail persistant d'une importation. */
 export async function getImportation(id: string): Promise<ImportationProgression> {
   return request<ImportationProgression>(`/api/imports/${encodeURIComponent(id)}`)
-  if (!response.ok) {
-    // Un 413 sans JSON vient de Nginx, qui refuse la requête avant qu'elle atteigne l'API
-    let detail =
-      response.status === 413
-        ? "L'import est trop volumineux : il ne doit pas dépasser 200 Mo."
-        : `L'API a répondu avec le statut ${response.status}.`
-    try {
-      const body = (await response.json()) as { detail?: string }
-      if (body.detail) detail = body.detail
-    } catch {
-      // Le message de statut reste utile si l'API ne renvoie pas de JSON.
-    }
-    throw new Error(detail)
-  }
-  return response.json() as Promise<ApiModelInfo[]>
 }
 
 /** Supprime un modèle via son identifiant encodé dans l'URL. */

@@ -98,7 +98,6 @@ function search() {
   })
 }
 
-function showAllModels() {
 /** Vide la requête pour afficher tout le catalogue. */
 function showCatalogue() {
   query.value = ''
@@ -155,11 +154,6 @@ async function removeModel(model: GalleryModel) {
 
       <div class="results-meta">
         <span v-if="loading">Chargement des résultats...</span>
-        <span v-else
-          >{{ results.length }} modèle{{ results.length > 1 ? 's' : '' }} trouvé{{
-            results.length > 1 ? 's' : ''
-          }}</span
-        >
         <span v-else>
           {{ relevantResults.length }} modèle{{ relevantResults.length > 1 ? 's' : '' }} trouvé{{
             relevantResults.length > 1 ? 's' : ''
@@ -221,13 +215,6 @@ async function removeModel(model: GalleryModel) {
             </div>
           </article>
         </div>
-
-      <div v-else-if="!loading" class="empty-state">
-        <span class="empty-icon" aria-hidden="true">⌕</span>
-        <h2>Aucun modèle trouvé</h2>
-        <p>Essayez une autre description ou recherchez par catégorie, couleur ou objet.</p>
-        <button @click="showAllModels">Voir tous les modèles</button>
-      </div>
         <div v-else class="empty-state">
           <span class="empty-icon" aria-hidden="true">⌕</span>
           <h2>Aucun modèle trouvé</h2>

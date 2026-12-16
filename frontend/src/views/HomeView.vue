@@ -8,7 +8,6 @@ import {
   type ImportationProgression,
 } from '../services/galleryApi'
 import ModelRender from '../components/ModelRender.vue'
-import { listModels, type GalleryModel } from '../services/galleryApi'
 
 const router = useRouter()
 const query = ref('')

@@ -57,6 +57,8 @@ def _compteur(reponse: dict[str, Any], cle: str) -> int | None:
     if type(valeur) is int and valeur >= 0:
         return valeur
     return None
+
+
 class ReponseVide(OllamaErreur):
     """Ollama a répondu sans texte, par exemple quand la réflexion du modèle a épuisé
     le contexte (done_reason=length). Contrairement à une panne réseau, redemander
@@ -213,17 +215,15 @@ class ClientOllama:
         message = reponse.get("message")
         texte = message.get("content") if isinstance(message, dict) else None
         if not isinstance(texte, str) or not texte.strip():
-            raise OllamaErreur("Réponse Ollama /api/chat invalide : texte absent.")
+            raise ReponseVide(
+                f"Réponse Ollama /api/chat invalide : texte absent "
+                f"(done_reason={reponse.get('done_reason')})."
+            )
         statistiques = StatistiquesTokens(
             _compteur(reponse, "prompt_eval_count"),
             _compteur(reponse, "eval_count"),
         )
         return texte, statistiques
-            raise ReponseVide(
-                f"Réponse Ollama /api/chat invalide : texte absent "
-                f"(done_reason={reponse.get('done_reason')})."
-            )
-        return texte
 
     def est_joignable(self) -> bool:
         """Indique si l'endpoint Ollama répond avec un statut HTTP de succès."""
