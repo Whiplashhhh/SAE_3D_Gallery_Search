@@ -25,14 +25,12 @@ from contrats import (
     ManifesteRendu,
     Vue,
     charger_manifeste,
+    dossier_modeles_depuis_chemin,
     ecrire_json,
+    mettre_a_jour_etape,
 )
 from rendu.FileHandler import FileHandler
 from rendu.vues import VUES_DIAGONALES_2, VueCamera, vues_pour
-from src.recherche.suivi_importation import (
-    dossier_modeles_depuis_chemin,
-    mettre_a_jour_etape,
-)
 
 SCRIPT_BLENDER: Path = Path(__file__).resolve().with_name("script_blender.py")
 NOM_MANIFESTE = "manifeste_rendu.json"

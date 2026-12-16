@@ -9,6 +9,7 @@ fichiers JSON, décrits et validés ici
 manifeste_rendu.json   Lot A -> Lot B    ManifesteRendu
 fiche_modele.json      Lot B -> Lot C    FicheModele
 indexation.jsonl       les trois lots    EntreeJournal
+.imports/<lot>.json    les trois lots    avancement d'un import (suivi_importation)
 
 Tout s'importe depuis ce paquet, jamais depuis les modules internes, ex :
 
@@ -41,6 +42,11 @@ from contrats.io import (
 )
 from contrats.journal import EntreeJournal, Lot, Niveau, journaliser, lire_journal
 from contrats.manifeste import ManifesteRendu, Vue
+from contrats.suivi_importation import (
+    charger_sources_importees,
+    dossier_modeles_depuis_chemin,
+    mettre_a_jour_etape,
+)
 
 VERSION_CONTRATS = "1.0"
 """Version des contrats. Doit correspondre au champ "version" des fichiers JSON.
@@ -70,8 +76,11 @@ __all__ = [
     "charger",
     "charger_fiche",
     "charger_manifeste",
+    "charger_sources_importees",
     "deja_traite",
+    "dossier_modeles_depuis_chemin",
     "ecrire_json",
     "journaliser",
     "lire_journal",
+    "mettre_a_jour_etape",
 ]

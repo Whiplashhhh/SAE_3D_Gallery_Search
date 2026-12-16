@@ -29,8 +29,10 @@ from contrats import (
     ManifesteRendu,
     charger_manifeste,
     deja_traite,
+    dossier_modeles_depuis_chemin,
     ecrire_json,
     journaliser,
+    mettre_a_jour_etape,
 )
 from ollama.client import (
     AccumulateurTokens,
@@ -41,10 +43,6 @@ from ollama.client import (
 from semantique.fusion import FusionImpossible, fusionner_descriptions
 from semantique.vectorisation import DimensionEmbeddingInvalide, vectoriser
 from semantique.vue import DescriptionImpossible, decrire_vue
-from src.recherche.suivi_importation import (
-    dossier_modeles_depuis_chemin,
-    mettre_a_jour_etape,
-)
 
 NB_MAX_COULEURS = 10
 """Limite de couleurs_dominantes dans FicheModele."""

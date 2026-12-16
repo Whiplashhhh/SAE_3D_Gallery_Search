@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse
 
 from contrats import ContratInvalide, FicheModele, charger_manifeste
 
+from ..contrats import charger_sources_importees
 from ..contrats.schemas.recherche import (
     EtapeImportation,
     ImportationProgression,
@@ -31,7 +32,6 @@ from .chargeur_fiches import ChargeurFiches
 from .service_chroma import ServiceChroma
 from .service_indexation import ServiceIndexation
 from .service_recherche import ServiceRecherche
-from .suivi_importation import charger_sources_importees
 
 router = APIRouter(tags=["recherche"])
 logger = logging.getLogger(__name__)
@@ -560,7 +560,7 @@ async def upload_models(
                 statut="a_venir",
             ),
         ],
-        message="L’import est enregistré. Le traitement par les Lots A et B doit encore être lancé.",
+        message="L’import est enregistré. Le rendu (Lot A) puis la description (Lot B) démarrent automatiquement.",
     )
     try:
         _sauvegarder_sources_importees(dossier_final, sources)
