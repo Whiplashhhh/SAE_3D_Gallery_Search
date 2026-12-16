@@ -14,9 +14,10 @@ import argparse
 import hashlib
 import subprocess
 import sys
-from datetime import datetime, timezone
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Callable
 
 from contrats import (
     VERSION_CONTRATS,
@@ -28,6 +29,10 @@ from contrats import (
 )
 from rendu.FileHandler import FileHandler
 from rendu.vues import VUES_DIAGONALES_2, VueCamera, vues_pour
+from src.recherche.suivi_importation import (
+    dossier_modeles_depuis_chemin,
+    mettre_a_jour_etape,
+)
 
 SCRIPT_BLENDER: Path = Path(__file__).resolve().with_name("script_blender.py")
 NOM_MANIFESTE = "manifeste_rendu.json"
@@ -54,7 +59,9 @@ def chemin_relatif(chemin: Path, racine: Path) -> str:
     try:
         return Path(chemin).resolve().relative_to(Path(racine).resolve()).as_posix()
     except ValueError as erreur:
-        raise ValueError(f"{chemin} doit se trouver dans le dépôt ({racine})") from erreur
+        raise ValueError(
+            f"{chemin} doit se trouver dans le dépôt ({racine})"
+        ) from erreur
 
 
 def construire_commande(
@@ -69,14 +76,19 @@ def construire_commande(
     return [
         blender_bin,
         "--background",
-        "--python-exit-code", "1",  # sinon Blender quitte avec 0 même si le script plante
-        "--python", str(SCRIPT_BLENDER),
+        "--python-exit-code",
+        "1",  # sinon Blender quitte avec 0 même si le script plante
+        "--python",
+        str(SCRIPT_BLENDER),
         "--",
         str(chemin_modele),
         str(dossier_sortie),
-        "--vues", ",".join(vue.nom for vue in vues),
-        "--resolution", str(resolution),
-        "--vignette", str(resolution_vignette),
+        "--vues",
+        ",".join(vue.nom for vue in vues),
+        "--resolution",
+        str(resolution),
+        "--vignette",
+        str(resolution_vignette),
     ]
 
 
@@ -84,8 +96,10 @@ def lire_moteur(sortie_blender: str) -> str:
     """Retrouve la ligne RENDU_MOTEUR=... affichée par le script Blender."""
     for ligne in sortie_blender.splitlines():
         if ligne.startswith(PREFIXE_MOTEUR):
-            return ligne[len(PREFIXE_MOTEUR):].strip()
-    raise ErreurRendu("le script Blender n'a pas indiqué sa version (RENDU_MOTEUR absent)")
+            return ligne[len(PREFIXE_MOTEUR) :].strip()
+    raise ErreurRendu(
+        "le script Blender n'a pas indiqué sa version (RENDU_MOTEUR absent)"
+    )
 
 
 def _charger_existant(chemin_manifeste: Path) -> ManifesteRendu | None:
@@ -129,7 +143,9 @@ def rendre_modele(
         if all(vue.nom in noms_existants for vue in vues_voulues):
             return existant
 
-    manquantes = [vue for vue in vues_voulues if not (dossier_sortie / f"{vue.nom}.png").exists()]
+    manquantes = [
+        vue for vue in vues_voulues if not (dossier_sortie / f"{vue.nom}.png").exists()
+    ]
     vignette_manquante = not chemin_vignette.exists()
     if vignette_manquante and not manquantes:
         manquantes = [VUES_DIAGONALES_2[0]]  # le script exige au moins une vue
@@ -144,8 +160,12 @@ def rendre_modele(
             resolution,
             resolution_vignette if vignette_manquante else 0,
         )
-        print(f"Rendu de {chemin_modele.name} : {', '.join(vue.nom for vue in manquantes)}")
-        resultat = executer(commande, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        print(
+            f"Rendu de {chemin_modele.name} : {', '.join(vue.nom for vue in manquantes)}"
+        )
+        resultat = executer(
+            commande, capture_output=True, text=True, encoding="utf-8", errors="replace"
+        )
         if resultat.returncode != 0:
             raise ErreurRendu(
                 f"Blender a échoué ({resultat.returncode}) sur {chemin_modele} :\n"
@@ -155,18 +175,21 @@ def rendre_modele(
 
     absents = [
         chemin
-        for chemin in [dossier_sortie / f"{vue.nom}.png" for vue in vues_voulues] + [chemin_vignette]
+        for chemin in [dossier_sortie / f"{vue.nom}.png" for vue in vues_voulues]
+        + [chemin_vignette]
         if not chemin.exists()
     ]
     if absents:
-        raise ErreurRendu(f"images non produites : {', '.join(str(c) for c in absents)}")
+        raise ErreurRendu(
+            f"images non produites : {', '.join(str(c) for c in absents)}"
+        )
 
     manifeste = ManifesteRendu(
         version=VERSION_CONTRATS,
         id_modele=id_modele,
         fichier_source=chemin_relatif(chemin_modele, racine),
         sha256=sha256,
-        date_rendu=datetime.now(timezone.utc),
+        date_rendu=datetime.now(UTC),
         moteur=moteur or "blender",
         resolution=(resolution, resolution),
         nombre_vues=len(vues_voulues),
@@ -185,20 +208,49 @@ def rendre_modele(
     return manifeste
 
 
-def rendre_modele_depuis_config(chemin_modele: Path, nb_vues: int = NB_VUES_PAR_DEFAUT) -> ManifesteRendu:
+def rendre_modele_depuis_config(
+    chemin_modele: Path, nb_vues: int = NB_VUES_PAR_DEFAUT
+) -> ManifesteRendu:
     """rendre_modele() avec les paramètres du .env (BLENDER_BIN, RESOLUTION_*, DOSSIER_RENDUS)."""
     from config import RACINE, obtenir_config
 
     config = obtenir_config()
-    return rendre_modele(
-        chemin_modele,
-        nb_vues,
-        racine=RACINE,
-        dossier_rendus=config.dossier_rendus,
-        blender_bin=config.blender_bin,
-        resolution=config.resolution_rendu,
-        resolution_vignette=config.resolution_vignette,
-    )
+    models_dir = dossier_modeles_depuis_chemin(chemin_modele)
+    id_modele = calculer_sha256(chemin_modele)[:16]
+    if models_dir is not None:
+        mettre_a_jour_etape(models_dir, id_modele, "lot-a", "en_cours")
+
+    debut = time.perf_counter()
+    try:
+        manifeste = rendre_modele(
+            chemin_modele,
+            nb_vues,
+            racine=RACINE,
+            dossier_rendus=config.dossier_rendus,
+            blender_bin=config.blender_bin,
+            resolution=config.resolution_rendu,
+            resolution_vignette=config.resolution_vignette,
+        )
+    except (ErreurRendu, ValueError, OSError):
+        if models_dir is not None:
+            mettre_a_jour_etape(
+                models_dir,
+                id_modele,
+                "lot-a",
+                "echec",
+                duree_ms=round((time.perf_counter() - debut) * 1000),
+            )
+        raise
+
+    if models_dir is not None:
+        mettre_a_jour_etape(
+            models_dir,
+            id_modele,
+            "lot-a",
+            "terminee",
+            duree_ms=round((time.perf_counter() - debut) * 1000),
+        )
+    return manifeste
 
 
 def lister_modeles(cible: Path) -> list[Path]:
@@ -222,7 +274,11 @@ def lister_modeles(cible: Path) -> list[Path]:
 
 def main(argv: list[str] | None = None) -> int:
     parseur = argparse.ArgumentParser(prog="python -m rendu.orchestrateur")
-    parseur.add_argument("cible", type=Path, help="un fichier 3D, une archive .zip ou un dossier de modèles")
+    parseur.add_argument(
+        "cible",
+        type=Path,
+        help="un fichier 3D, une archive .zip ou un dossier de modèles",
+    )
     parseur.add_argument("--vues", type=int, choices=(2, 4), default=NB_VUES_PAR_DEFAUT)
     arguments = parseur.parse_args(argv)
 

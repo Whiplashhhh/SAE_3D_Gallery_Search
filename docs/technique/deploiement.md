@@ -3,6 +3,10 @@
 ## Prérequis
 
 - Docker Desktop démarré avec le plugin Docker Compose.
+- Une connexion Internet au premier lancement pour récupérer les images Docker et le modèle
+  Ollama `embeddinggemma`.
+- Pour un lancement hors Docker avec le Lot A, Blender doit être installé et accessible via
+  `BLENDER_BIN` (par défaut `blender`). L'image backend Docker l'installe automatiquement.
 - Un fichier `.env` à la racine (copie de `.env.example`) dont `OLLAMA_BASE_URL` pointe vers le
   serveur Ollama distant de l'IUT : Docker ne lance pas d'Ollama local. Le VLM, le LLM et le
   modèle d'embedding du `.env` doivent y être installés.
@@ -93,6 +97,17 @@ Invoke-RestMethod http://localhost:8080/api/sante
 
 La réponse doit indiquer `ollama_joignable: true`, et `fiches_indexees` doit compter une fiche par
 modèle de `donnees/modeles/` déjà traité.
+
+## Suivi des importations
+
+L'accueil liste les importations récentes. Ouvrez-en une pour consulter ses étapes; la page se
+rafraîchit automatiquement tant que le traitement est en attente ou en cours. Les durées et tokens
+sont cumulés pour les modèles du lot. Les compteurs de tokens proviennent des réponses Ollama; si
+Ollama ne les fournit pas, ils sont signalés comme indisponibles. Le rendu Blender et l'indexation
+Chroma n'utilisent pas de tokens IA.
+
+Les scripts des Lots A, B et C peuvent être lancés manuellement dans le conteneur backend; Compose
+leur partage les mêmes répertoires persistants que l'API pour que l'avancement soit visible.
 
 ## Développement sans Docker
 

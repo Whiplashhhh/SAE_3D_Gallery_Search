@@ -36,6 +36,43 @@ interface ApiModelDetail extends ApiModelInfo {
   fichier_3d_disponible: boolean
 }
 
+export interface ImportationEtape {
+  id: string
+  titre: string
+  statut: 'terminee' | 'en_attente' | 'a_venir' | 'en_cours' | 'echec'
+  duree_ms: number | null
+  tokens_entree: number | null
+  tokens_sortie: number | null
+  tokens_total: number | null
+  nombre_modeles_termines: number
+  nombre_modeles_total: number
+}
+
+export interface ImportationProgression {
+  id: string
+  date_creation: string
+  statut: 'en_attente_traitement' | 'en_cours' | 'terminee' | 'echec'
+  nombre_modeles: number
+  fichiers_modeles: string[]
+  etapes: ImportationEtape[]
+  message: string
+}
+
+interface ImportationReponse {
+  importation: ImportationProgression
+  modeles: ApiModelInfo[]
+}
+
+function isImportationReponse(value: unknown): value is ImportationReponse {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'importation' in value &&
+    'modeles' in value &&
+    Array.isArray(value.modeles)
+  )
+}
+
 interface SearchResponse {
   resultats: Array<{
     id: string
@@ -109,32 +146,66 @@ async function request<T>(path: string): Promise<T> {
   return response.json() as Promise<T>
 }
 
-/** Envoie un lot de modèles et ressources, en conservant les chemins des dossiers sélectionnés. */
-export async function uploadModels(files: File[]): Promise<ApiModelInfo[]> {
+/** Envoie un lot de modèles et ressources en rapportant la progression réelle du transfert. */
+export async function uploadModels(
+  files: File[],
+  onProgress?: (percentage: number) => void,
+): Promise<ImportationReponse> {
   const formData = new FormData()
   files.forEach((file) => {
     formData.append('fichiers', file, file.webkitRelativePath || file.name)
   })
 
-  const response = await fetch('/api/models/uploads', {
-    method: 'POST',
-    body: formData,
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest()
+    request.open('POST', '/api/models/uploads')
+    request.upload.addEventListener('progress', (event) => {
+      if (event.lengthComputable && onProgress) {
+        onProgress(Math.round((event.loaded / event.total) * 100))
+      }
+    })
+    request.addEventListener('load', () => {
+      let payload: unknown
+      try {
+        payload = JSON.parse(request.responseText) as unknown
+      } catch {
+        reject(new Error("La réponse de l'API n'est pas un JSON valide."))
+        return
+      }
+
+      if (request.status < 200 || request.status >= 300) {
+        const detail =
+          typeof payload === 'object' &&
+          payload !== null &&
+          'detail' in payload &&
+          typeof payload.detail === 'string'
+            ? payload.detail
+            : undefined
+        reject(new Error(detail || `L'API a répondu avec le statut ${request.status}.`))
+        return
+      }
+      if (!isImportationReponse(payload)) {
+        reject(
+          new Error("La réponse de l'API ne contient pas les données d'importation attendues."),
+        )
+        return
+      }
+      resolve(payload)
+    })
+    request.addEventListener('error', () => reject(new Error("Erreur réseau lors de l'import.")))
+    request.addEventListener('abort', () => reject(new Error("L'import a été interrompu.")))
+    request.send(formData)
   })
-  if (!response.ok) {
-    // Un 413 sans JSON vient de Nginx, qui refuse la requête avant qu'elle atteigne l'API
-    let detail =
-      response.status === 413
-        ? "L'import est trop volumineux : il ne doit pas dépasser 200 Mo."
-        : `L'API a répondu avec le statut ${response.status}.`
-    try {
-      const body = (await response.json()) as { detail?: string }
-      if (body.detail) detail = body.detail
-    } catch {
-      // Le message de statut reste utile si l'API ne renvoie pas de JSON.
-    }
-    throw new Error(detail)
-  }
-  return response.json() as Promise<ApiModelInfo[]>
+}
+
+/** Récupère les importations persistées pour afficher leur état sur l'accueil. */
+export async function listImportations(): Promise<ImportationProgression[]> {
+  return request<ImportationProgression[]>('/api/imports')
+}
+
+/** Récupère le détail persistant d'une importation. */
+export async function getImportation(id: string): Promise<ImportationProgression> {
+  return request<ImportationProgression>(`/api/imports/${encodeURIComponent(id)}`)
 }
 
 /** Supprime un modèle via son identifiant encodé dans l'URL. */

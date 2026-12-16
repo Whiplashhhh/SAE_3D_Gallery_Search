@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import zipfile
@@ -18,6 +19,15 @@ from src.recherche.service_recherche import ServiceRecherche
 
 FICHE_CHAISE = Path(__file__).parents[2] / "seed" / "fiches" / "chaise_bureau.json"
 ID_CHAISE = "a3f1c2d4e5b60789"
+
+
+def _ajouter_fiche_indexee(client: TestClient, identifiant: str) -> None:
+    donnees = json.loads(FICHE_CHAISE.read_text(encoding="utf-8"))
+    donnees["id_modele"] = identifiant
+    (client.app.state.chargeur_fiches.dossier / f"{identifiant}.json").write_text(
+        json.dumps(donnees),
+        encoding="utf-8",
+    )
 
 
 class FauxOllama:
@@ -102,6 +112,14 @@ def test_api_modele_existant_repond_200(client: TestClient):
     assert response.json()["nom"] == "Chaise de bureau"
 
 
+def test_api_catalogue_expose_une_date_pour_le_tri_des_nouveautes(client: TestClient):
+    response = client.get("/api/models")
+
+    assert response.status_code == 200
+    chaise = next(modele for modele in response.json() if modele["id"] == ID_CHAISE)
+    assert chaise["metadonnees"]["date_creation"]
+
+
 def test_api_modele_absent_repond_404(client: TestClient):
     response = client.get("/api/modeles/ffffffffffffffff")
 
@@ -176,13 +194,33 @@ def test_api_importe_plusieurs_modeles_et_leurs_fichiers_associes(client: TestCl
     )
 
     assert response.status_code == 201
-    modeles = response.json()
+    donnees = response.json()
+    modeles = donnees["modeles"]
     assert [modele["nom"] for modele in modeles] == ["chaise", "maison"]
+    id_chaise = hashlib.sha256(b"v 0 0 0").hexdigest()[:16]
+    assert modeles[0]["id"] == id_chaise
     lot = modeles[0]["metadonnees"]["lot_import"]
     assert all(modele["metadonnees"]["lot_import"] == lot for modele in modeles)
     dossier_lot = client.app.state.models_dir / lot
     assert (dossier_lot / "atelier" / "chaise.obj").read_bytes() == b"v 0 0 0"
     assert (dossier_lot / "atelier" / "chaise.mtl").read_bytes() == b"newmtl bois"
+    _ajouter_fiche_indexee(client, id_chaise)
+    reponse_fichier = client.get(f"/api/modeles/{id_chaise}/fichier")
+    assert reponse_fichier.status_code == 200
+    assert reponse_fichier.content == b"v 0 0 0"
+    reponse_telechargement = client.get(f"/api/modeles/{id_chaise}/telecharger")
+    assert reponse_telechargement.status_code == 200
+    assert reponse_telechargement.content == b"v 0 0 0"
+    assert 'filename="chaise.obj"' in reponse_telechargement.headers["content-disposition"]
+    modele_indexe = next(
+        modele for modele in client.get("/api/models").json() if modele["id"] == id_chaise
+    )
+    assert modele_indexe["metadonnees"]["date_creation"]
+    assert donnees["importation"]["id"] == lot
+    assert donnees["importation"]["etapes"][0]["statut"] == "terminee"
+    assert donnees["importation"]["etapes"][1]["statut"] == "en_attente"
+    assert client.get("/api/imports").json()[0]["id"] == lot
+    assert client.get(f"/api/imports/{lot}").json()["nombre_modeles"] == 2
 
 
 def test_api_importe_chaque_modele_d_un_zip(client: TestClient):
@@ -200,11 +238,25 @@ def test_api_importe_chaque_modele_d_un_zip(client: TestClient):
     )
 
     assert response.status_code == 201
-    modeles = response.json()
+    modeles = response.json()["modeles"]
     assert [modele["nom"] for modele in modeles] == ["maison", "voiture"]
     lot = modeles[0]["metadonnees"]["lot_import"]
     dossier_lot = client.app.state.models_dir / lot
     assert (dossier_lot / "lot" / "maison" / "scene.bin").read_bytes() == b"geometrie"
+    archive_originale = contenu_zip.getvalue()
+    assert (dossier_lot / "lot.zip").read_bytes() == archive_originale
+
+    id_maison = hashlib.sha256(b'{"asset":{"version":"2.0"}}').hexdigest()[:16]
+    modele_maison = next(modele for modele in modeles if modele["nom"] == "maison")
+    assert modele_maison["id"] == id_maison
+    _ajouter_fiche_indexee(client, id_maison)
+    details = client.get(f"/api/modeles/{id_maison}")
+    assert details.status_code == 200
+    assert details.json()["fichier_3d_disponible"] is True
+    reponse_telechargement = client.get(f"/api/modeles/{id_maison}/telecharger")
+    assert reponse_telechargement.status_code == 200
+    assert reponse_telechargement.content == archive_originale
+    assert 'filename="lot.zip"' in reponse_telechargement.headers["content-disposition"]
 
 
 def test_api_refuse_un_lot_sans_modele_3d(client: TestClient):
@@ -215,6 +267,14 @@ def test_api_refuse_un_lot_sans_modele_3d(client: TestClient):
 
     assert response.status_code == 400
     assert list(client.app.state.models_dir.iterdir()) == []
+
+
+def test_api_importation_inconnue_repond_404(client: TestClient):
+    assert client.get("/api/imports/import-00000000000000000000000000000000").status_code == 404
+
+
+def test_api_importation_refuse_un_identifiant_invalide(client: TestClient):
+    assert client.get("/api/imports/identifiant-invalide").status_code == 404
 
 
 def test_api_refuse_un_zip_invalide_sans_ecrire_de_fichier(client: TestClient):
@@ -272,15 +332,20 @@ def test_api_import_groupe_donne_le_futur_id_modele_de_chaque_modele(client: Tes
     )
 
     assert response.status_code == 201
+    resultat = response.json()
     # Mêmes identifiants que ceux que les Lots A et B donneront aux modèles
-    assert [modele["id"] for modele in response.json()] == [
+    assert [modele["id"] for modele in resultat["modeles"]] == [
         hashlib.sha256(b"v 0 0 0").hexdigest()[:16],
         hashlib.sha256(b"solid maison").hexdigest()[:16],
     ]
+    assert resultat["importation"]["id"] == resultat["modeles"][0]["metadonnees"]["lot_import"]
+    assert resultat["importation"]["statut"] == "en_attente_traitement"
     # Le dossier temporaire (caché, ignoré par la surveillance) a disparu
-    assert [p.name for p in client.app.state.models_dir.iterdir()] == [
-        response.json()[0]["metadonnees"]["lot_import"]
-    ]
+    assert sorted(
+        p.name
+        for p in client.app.state.models_dir.iterdir()
+        if not p.name.startswith(".")
+    ) == [resultat["importation"]["id"]]
 
 
 def test_api_une_archive_zip_n_est_limitee_que_par_la_taille_d_un_import(

@@ -49,6 +49,27 @@
   font-weight: 700;
 }
 
+.detail-header-actions {
+  display: grid;
+  justify-items: end;
+  gap: 12px;
+}
+
+.download-model-link {
+  padding: 10px 14px;
+  border-radius: 6px;
+  color: #fff;
+  background: #536cdb;
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.download-model-link:hover,
+.download-model-link:focus-visible {
+  background: #4058c5;
+}
+
 .detail-section,
 .detail-preview {
   margin-top: 34px;
