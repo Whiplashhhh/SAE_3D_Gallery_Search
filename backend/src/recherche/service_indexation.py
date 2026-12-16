@@ -1,7 +1,10 @@
+from time import perf_counter
+
 from contrats import FicheModele
 
 from .chargeur_fiches import ChargeurFiches
 from .service_chroma import ServiceChroma
+from .suivi_importation import mettre_a_jour_etape
 
 
 class ServiceIndexation:
@@ -46,10 +49,29 @@ class ServiceIndexation:
             list(identifiants_indexes - identifiants_fiches)
         )
         nombre_indexes = 0
+        models_dir = chargeur.dossier.parent / "models"
         for fiche in fiches:
             if fiche.id_modele in identifiants_indexes:
                 continue
-            self.indexer(fiche)
+            debut = perf_counter()
+            try:
+                self.indexer(fiche)
+            except Exception:
+                mettre_a_jour_etape(
+                    models_dir,
+                    fiche.id_modele,
+                    "lot-c",
+                    "echec",
+                    duree_ms=round((perf_counter() - debut) * 1000),
+                )
+                raise
+            mettre_a_jour_etape(
+                models_dir,
+                fiche.id_modele,
+                "lot-c",
+                "terminee",
+                duree_ms=round((perf_counter() - debut) * 1000),
+            )
             identifiants_indexes.add(fiche.id_modele)
             nombre_indexes += 1
         return nombre_indexes

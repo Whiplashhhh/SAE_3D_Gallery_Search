@@ -62,8 +62,12 @@ def test_chat_envoie_le_schema_et_les_images_dans_le_dernier_message():
         # Ollama attend les images en base64 dans le message, pas à la racine
         assert "images" not in body
         assert "images" not in body["messages"][0]
-        assert body["messages"][-1]["images"] == [base64.b64encode(b"png").decode("ascii")]
-        return httpx.Response(200, json={"message": {"role": "assistant", "content": "ok"}})
+        assert body["messages"][-1]["images"] == [
+            base64.b64encode(b"png").decode("ascii")
+        ]
+        return httpx.Response(
+            200, json={"message": {"role": "assistant", "content": "ok"}}
+        )
 
     client = client_chat(gestionnaire)
     messages = [
@@ -127,6 +131,43 @@ def test_embed_epuise_les_tentatives_et_leve_exception_metier():
     client._client.close()
 
 
+def test_chat_avec_statistiques_retourne_les_compteurs_ollama():
+    def gestionnaire(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "message": {"content": "réponse"},
+                "prompt_eval_count": 12,
+                "eval_count": 7,
+            },
+        )
+
+    client = client_chat(gestionnaire)
+    texte, statistiques = client.chat_avec_statistiques(
+        "llama3.1",
+        [{"role": "user", "content": "bonjour"}],
+    )
+    assert texte == "réponse"
+    assert statistiques.entree == 12
+    assert statistiques.sortie == 7
+    assert statistiques.total == 19
+    client._client.close()
+
+
+def test_embed_avec_statistiques_retourne_les_compteurs_ollama():
+    def gestionnaire(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"embeddings": [[0.1, 0.2]], "prompt_eval_count": 4},
+        )
+
+    client = client_chat(gestionnaire)
+    vecteur, statistiques = client.embed_avec_statistiques("chaise")
+    assert vecteur == [0.1, 0.2]
+    assert statistiques.entree == 4
+    assert statistiques.sortie == 0
+    assert statistiques.total == 4
+    client._client.close()
 def test_chat_reponse_vide_donne_la_raison_d_arret():
     # Cas réel : un modèle qui réfléchit épuise le contexte avant d'écrire sa réponse
     reponse = {"message": {"content": "", "thinking": "..."}, "done_reason": "length"}

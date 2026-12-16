@@ -11,10 +11,12 @@ indexer_rendus() fait de même pour tous les manifestes du dossier des rendus,
 en sautant les modèles qui ont déjà leur fiche
 """
 
+import logging
 import time
-from collections.abc import Collection, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TypeVar
 
 from config import RACINE, Config, obtenir_config
 from contrats import (
@@ -30,10 +32,19 @@ from contrats import (
     ecrire_json,
     journaliser,
 )
-from ollama.client import ClientOllama, OllamaErreur
+from ollama.client import (
+    AccumulateurTokens,
+    ClientOllama,
+    OllamaErreur,
+    StatistiquesTokens,
+)
 from semantique.fusion import FusionImpossible, fusionner_descriptions
 from semantique.vectorisation import DimensionEmbeddingInvalide, vectoriser
 from semantique.vue import DescriptionImpossible, decrire_vue
+from src.recherche.suivi_importation import (
+    dossier_modeles_depuis_chemin,
+    mettre_a_jour_etape,
+)
 
 NB_MAX_COULEURS = 10
 """Limite de couleurs_dominantes dans FicheModele."""
@@ -48,6 +59,8 @@ ERREURS_INDEXATION = (
     OllamaErreur,
     OSError,  # image de vue absente ou illisible
 )
+logger = logging.getLogger(__name__)
+_ResultatEtape = TypeVar("_ResultatEtape")
 
 
 @dataclass
@@ -73,6 +86,51 @@ def _ms_depuis(debut: float) -> int:
     return round((time.perf_counter() - debut) * 1000)
 
 
+def _executer_etape(
+    action: Callable[[Callable[[StatistiquesTokens], None]], _ResultatEtape],
+    *,
+    models_dir: Path | None,
+    id_modele: str,
+    id_etape: str,
+) -> tuple[_ResultatEtape, int]:
+    if models_dir is not None:
+        mettre_a_jour_etape(models_dir, id_modele, id_etape, "en_cours")
+
+    compteurs = AccumulateurTokens()
+    debut = time.perf_counter()
+    try:
+        resultat = action(compteurs.ajouter)
+    except Exception as erreur:
+        if models_dir is not None:
+            try:
+                mettre_a_jour_etape(
+                    models_dir,
+                    id_modele,
+                    id_etape,
+                    "echec",
+                    duree_ms=_ms_depuis(debut),
+                    tokens=compteurs.resultat(),
+                )
+            except Exception as erreur_suivi:
+                logger.exception(
+                    "Impossible de sauvegarder l'échec de l'étape %s", id_etape
+                )
+                raise erreur_suivi from erreur
+        raise
+
+    duree_ms = _ms_depuis(debut)
+    if models_dir is not None:
+        mettre_a_jour_etape(
+            models_dir,
+            id_modele,
+            id_etape,
+            "terminee",
+            duree_ms=duree_ms,
+            tokens=compteurs.resultat(),
+        )
+    return resultat, duree_ms
+
+
 def indexer_modele(
     manifeste: ManifesteRendu,
     client: ClientOllama,
@@ -89,22 +147,50 @@ def indexer_modele(
     """
     config = config or obtenir_config()
     id_modele = manifeste.id_modele
+    fichier_source = racine / manifeste.fichier_source
+    models_dir = dossier_modeles_depuis_chemin(fichier_source)
 
     try:
-        debut = time.perf_counter()
-        descriptions = [
-            decrire_vue(racine / vue.chemin, client, id_modele=id_modele, config=config)
-            for vue in manifeste.vues
-        ]
-        duree_vlm = _ms_depuis(debut)
+        descriptions, duree_vlm = _executer_etape(
+            lambda on_usage: [
+                decrire_vue(
+                    racine / vue.chemin,
+                    client,
+                    id_modele=id_modele,
+                    config=config,
+                    on_usage=on_usage,
+                )
+                for vue in manifeste.vues
+            ],
+            models_dir=models_dir,
+            id_modele=id_modele,
+            id_etape="lot-b-vlm",
+        )
 
-        debut = time.perf_counter()
-        fusion = fusionner_descriptions(descriptions, client, id_modele=id_modele, config=config)
-        duree_llm = _ms_depuis(debut)
+        fusion, duree_llm = _executer_etape(
+            lambda on_usage: fusionner_descriptions(
+                descriptions,
+                client,
+                id_modele=id_modele,
+                config=config,
+                on_usage=on_usage,
+            ),
+            models_dir=models_dir,
+            id_modele=id_modele,
+            id_etape="lot-b-llm",
+        )
 
-        debut = time.perf_counter()
-        vecteur = vectoriser(fusion.description, client, config=config)
-        duree_embedding = _ms_depuis(debut)
+        vecteur, duree_embedding = _executer_etape(
+            lambda on_usage: vectoriser(
+                fusion.description,
+                client,
+                config=config,
+                on_usage=on_usage,
+            ),
+            models_dir=models_dir,
+            id_modele=id_modele,
+            id_etape="lot-b-embedding",
+        )
     except ERREURS_INDEXATION as erreur:
         journaliser(
             config.chemin_journal,
@@ -162,7 +248,9 @@ def indexer_rendus(
     config = config or obtenir_config()
     bilan = BilanIndexation()
 
-    for chemin_manifeste in sorted((racine / config.dossier_rendus).glob(f"*/{NOM_MANIFESTE}")):
+    for chemin_manifeste in sorted(
+        (racine / config.dossier_rendus).glob(f"*/{NOM_MANIFESTE}")
+    ):
         if chemin_manifeste in ignorer:
             continue
         try:

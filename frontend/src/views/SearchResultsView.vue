@@ -134,7 +134,12 @@ async function removeModel(model: GalleryModel) {
         </div>
         <form class="results-search" role="search" @submit.prevent="search">
           <span class="search-icon" aria-hidden="true">⌕</span>
-          <input v-model="query" type="search" aria-label="Modifier la recherche" />
+          <input
+            v-model="query"
+            type="search"
+            aria-label="Modifier la recherche"
+            placeholder="Rechercher un modèle 3D..."
+          />
           <select v-model="categorie" aria-label="Filtrer par catégorie">
             <option value="">Toutes les catégories</option>
             <option value="habitat">Habitat</option>
@@ -210,7 +215,6 @@ async function removeModel(model: GalleryModel) {
             </div>
           </article>
         </div>
-
         <div v-else class="empty-state">
           <span class="empty-icon" aria-hidden="true">⌕</span>
           <h2>Aucun modèle trouvé</h2>

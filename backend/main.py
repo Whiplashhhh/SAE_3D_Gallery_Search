@@ -27,6 +27,7 @@ ollama = ClientOllama(
     configuration.modele_embedding,
     timeout_s=configuration.ollama_timeout_s,
     tentatives=configuration.ollama_tentatives,
+    num_ctx=configuration.ollama_num_ctx,
 )
 
 INTERVALLE_SYNCHRO_S = 10
@@ -40,7 +41,9 @@ async def synchroniser_en_continu() -> None:
     while True:
         await asyncio.sleep(INTERVALLE_SYNCHRO_S)
         try:
-            nouvelles = await asyncio.to_thread(indexation.indexer_fiches, chargeur_fiches)
+            nouvelles = await asyncio.to_thread(
+                indexation.indexer_fiches, chargeur_fiches
+            )
         except Exception:  # noqa: BLE001 - une fiche illisible ne doit pas arrêter la synchronisation
             journal_api.exception("Synchronisation des fiches impossible")
             continue

@@ -32,6 +32,11 @@ const router = createRouter({
       name: 'add-model',
       component: () => import('../views/AddModelView.vue'),
     },
+    {
+      path: '/indexation/:id',
+      name: 'indexation-detail',
+      component: () => import('../views/IndexationDetailView.vue'),
+    },
   ],
 })
 

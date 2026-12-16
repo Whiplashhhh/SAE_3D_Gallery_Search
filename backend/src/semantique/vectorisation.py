@@ -4,9 +4,11 @@
 Vectorisation semantique par Ollama pour le Lot B.
 """
 
+from collections.abc import Callable
 from typing import Protocol
 
 from config import Config, obtenir_config
+from ollama.client import StatistiquesTokens
 
 
 class ClientEmbedding(Protocol):
@@ -29,13 +31,21 @@ def vectoriser(
     client: ClientEmbedding,
     *,
     config: Config | None = None,
+    on_usage: Callable[[StatistiquesTokens], None] | None = None,
 ) -> list[float]:
     """Vectorise un texte avec Ollama et verifie sa dimension configuree."""
     if not texte or not texte.strip():
         raise ValueError("Le texte a vectoriser ne peut pas etre vide")
 
     config = config or obtenir_config()
-    vecteur = client.embed(texte)
+    embed_avec_statistiques = getattr(client, "embed_avec_statistiques", None)
+    if on_usage is not None and callable(embed_avec_statistiques):
+        vecteur, statistiques = embed_avec_statistiques(texte)
+        on_usage(statistiques)
+    else:
+        vecteur = client.embed(texte)
+        if on_usage is not None:
+            on_usage(StatistiquesTokens(None, None))
     if not isinstance(vecteur, list):
         raise DimensionEmbeddingInvalide(0, config.dimension_embedding)
 
