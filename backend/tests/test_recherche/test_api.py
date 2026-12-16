@@ -332,15 +332,20 @@ def test_api_import_groupe_donne_le_futur_id_modele_de_chaque_modele(client: Tes
     )
 
     assert response.status_code == 201
+    resultat = response.json()
     # Mêmes identifiants que ceux que les Lots A et B donneront aux modèles
-    assert [modele["id"] for modele in response.json()] == [
+    assert [modele["id"] for modele in resultat["modeles"]] == [
         hashlib.sha256(b"v 0 0 0").hexdigest()[:16],
         hashlib.sha256(b"solid maison").hexdigest()[:16],
     ]
+    assert resultat["importation"]["id"] == resultat["modeles"][0]["metadonnees"]["lot_import"]
+    assert resultat["importation"]["statut"] == "en_attente_traitement"
     # Le dossier temporaire (caché, ignoré par la surveillance) a disparu
-    assert [p.name for p in client.app.state.models_dir.iterdir()] == [
-        response.json()[0]["metadonnees"]["lot_import"]
-    ]
+    assert sorted(
+        p.name
+        for p in client.app.state.models_dir.iterdir()
+        if not p.name.startswith(".")
+    ) == [resultat["importation"]["id"]]
 
 
 def test_api_une_archive_zip_n_est_limitee_que_par_la_taille_d_un_import(
