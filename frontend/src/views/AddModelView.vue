@@ -70,18 +70,14 @@ const selectedFolders = computed(() => {
 })
 const importationCreee = ref('')
 
+function cleFichierSelectionne(file: File) {
+  return (file.webkitRelativePath || file.name).toLocaleLowerCase()
+}
+
 function setSelectedFiles(files: File[]) {
   error.value = ''
   success.value = ''
   warning.value = ''
-  uploaded.value = false
-  importationCreee.value = ''
-
-  if (!files.length) {
-    selectedFiles.value = []
-    error.value = 'Sélectionnez au moins un fichier.'
-    return
-  }
 
   const fichiersNonPrisEnCharge = files.filter(
     (file) => !acceptedFormats.includes(`.${file.name.split('.').pop()?.toLocaleLowerCase()}`),
@@ -93,27 +89,44 @@ function setSelectedFiles(files: File[]) {
     warning.value = `${fichiersNonPrisEnCharge.length} fichier(s) ignoré(s), format non pris en charge.`
   }
   if (!fichiersAcceptes.length) {
-    selectedFiles.value = []
-    error.value = `Aucun format pris en charge parmi les fichiers sélectionnés.`
+    error.value = 'Aucun format pris en charge parmi les fichiers sélectionnés.'
     return
   }
 
-  const contientModele = fichiersAcceptes.some((file) => {
+  const cheminsDejaSelectionnes = new Set(selectedFiles.value.map(cleFichierSelectionne))
+  const nouveauxFichiers = fichiersAcceptes.filter((file) => {
+    const chemin = cleFichierSelectionne(file)
+    if (cheminsDejaSelectionnes.has(chemin)) return false
+    cheminsDejaSelectionnes.add(chemin)
+    return true
+  })
+  const doublons = fichiersAcceptes.length - nouveauxFichiers.length
+  if (doublons && !warning.value) {
+    warning.value = `${doublons} fichier(s) déjà sélectionné(s) ignoré(s).`
+  }
+  if (!nouveauxFichiers.length) {
+    return
+  }
+
+  const selectionComplete = [...selectedFiles.value, ...nouveauxFichiers]
+  const contientModele = selectionComplete.some((file) => {
     const extension = `.${file.name.split('.').pop()?.toLocaleLowerCase()}`
     return modelFormats.includes(extension) || archiveFormats.includes(extension)
   })
   if (!contientModele) {
-    selectedFiles.value = []
     error.value = 'Ajoutez au moins un modèle 3D ou une archive ZIP.'
     return
   }
 
-  selectedFiles.value = fichiersAcceptes
+  selectedFiles.value = selectionComplete
+  uploaded.value = false
+  importationCreee.value = ''
 }
 
 function handleSelection(event: Event) {
   const input = event.target as HTMLInputElement
-  setSelectedFiles(Array.from(input.files || []))
+  const files = Array.from(input.files || [])
+  if (files.length) setSelectedFiles(files)
   input.value = ''
 }
 
