@@ -1,18 +1,24 @@
+from pathlib import Path
 from time import perf_counter
 
 from contrats import FicheModele
 
+from ..contrats import mettre_a_jour_etape
 from .chargeur_fiches import ChargeurFiches
 from .service_chroma import ServiceChroma
-from .suivi_importation import mettre_a_jour_etape
 
 
 class ServiceIndexation:
     """Synchronise les fiches validées avec les vecteurs et métadonnées Chroma."""
 
-    def __init__(self, chroma: ServiceChroma):
-        """Construit le service avec le dépôt vectoriel à mettre à jour."""
+    def __init__(self, chroma: ServiceChroma, models_dir: Path):
+        """Construit le service avec le dépôt vectoriel à mettre à jour.
+
+        models_dir : dossier des modèles importés, où se trouve le suivi
+        d'avancement des imports (étape « lot-c »).
+        """
         self.chroma = chroma
+        self.models_dir = models_dir
 
     def indexer(self, fiche: FicheModele) -> FicheModele:
         """Indexe une fiche avec son vecteur, sa description et ses métadonnées."""
@@ -49,7 +55,6 @@ class ServiceIndexation:
             list(identifiants_indexes - identifiants_fiches)
         )
         nombre_indexes = 0
-        models_dir = chargeur.dossier.parent / "models"
         for fiche in fiches:
             if fiche.id_modele in identifiants_indexes:
                 continue
@@ -58,7 +63,7 @@ class ServiceIndexation:
                 self.indexer(fiche)
             except Exception:
                 mettre_a_jour_etape(
-                    models_dir,
+                    self.models_dir,
                     fiche.id_modele,
                     "lot-c",
                     "echec",
@@ -66,7 +71,7 @@ class ServiceIndexation:
                 )
                 raise
             mettre_a_jour_etape(
-                models_dir,
+                self.models_dir,
                 fiche.id_modele,
                 "lot-c",
                 "terminee",

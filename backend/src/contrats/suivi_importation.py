@@ -156,7 +156,7 @@ def mettre_a_jour_etape(
             importation.message = f"Traitement en cours : {etape.titre}."
         else:
             importation.statut = "en_attente_traitement"
-            importation.message = "L’import est enregistré. Le prochain traitement doit encore être lancé."
+            importation.message = "En attente de l’étape suivante, qui démarre automatiquement."
 
         temporaire = chemin_etat.with_suffix(".json.tmp")
         try:

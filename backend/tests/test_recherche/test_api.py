@@ -104,7 +104,7 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
 
     chargeur = ChargeurFiches(fiches_dir)
     chroma = ServiceChroma(tmp_path / "chroma")
-    indexation = ServiceIndexation(chroma)
+    indexation = ServiceIndexation(chroma, tmp_path / "models")
     indexation.indexer_fiches(chargeur)
 
     embeddings = ServiceEmbedding(encodeur=lambda _: [1.0, 0.0, 0.0])

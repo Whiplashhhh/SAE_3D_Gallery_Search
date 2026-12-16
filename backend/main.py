@@ -81,7 +81,7 @@ vectoriser_local = partial(
 )
 embeddings = ServiceEmbedding(vectoriser_local, ollama.embed)
 chargeur_fiches = ChargeurFiches(FICHES_DIR)
-indexation = ServiceIndexation(chroma)
+indexation = ServiceIndexation(chroma, MODELS_DIR)
 indexation.indexer_fiches(chargeur_fiches)
 
 app.state.chroma = chroma

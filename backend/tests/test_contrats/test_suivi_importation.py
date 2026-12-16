@@ -1,9 +1,9 @@
 import json
 from pathlib import Path
 
-from src.contrats.schemas.recherche import EtapeImportation, ImportationProgression
-from src.ollama.client import StatistiquesTokens
-from src.recherche.suivi_importation import mettre_a_jour_etape
+from contrats import mettre_a_jour_etape
+from contrats.schemas.recherche import EtapeImportation, ImportationProgression
+from ollama.client import StatistiquesTokens
 
 ID_MODELE = "a3f1c2d4e5b60789"
 ID_LOT = "import-00000000000000000000000000000001"
