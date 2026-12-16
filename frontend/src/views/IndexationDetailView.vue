@@ -129,8 +129,7 @@ function formaterDuree(dureeMs: number) {
 
         <p class="indexation-notice" role="status">{{ importation.message }}</p>
         <p class="indexation-limitation">
-          Le traitement Blender/Ollama des Lots A et B n’est pas encore lancé automatiquement depuis
-          l’application.
+          Le traitement des Lots A et B est assuré automatiquement par le service d’indexation.
         </p>
 
         <h2>Modèles détectés</h2>

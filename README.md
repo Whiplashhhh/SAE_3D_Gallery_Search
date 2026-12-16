@@ -33,7 +33,36 @@ contradictions, on les remonte.
 
 ---
 
-## 2. Le pipeline
+## 2. Installation rapide
+
+### Prérequis
+
+- Docker Desktop avec Docker Compose.
+- Un accès réseau au serveur Ollama distant; les modèles configurés pour le VLM, le LLM et
+  l'embedding doivent y être disponibles.
+
+Depuis la racine du dépôt, créez votre fichier de configuration puis indiquez l'adresse du serveur
+Ollama dans `OLLAMA_BASE_URL` :
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Construisez et démarrez l'application :
+
+```powershell
+docker compose up --build
+```
+
+La galerie est disponible sur <http://localhost:8080> et la documentation de l'API sur
+<http://localhost:8000/docs>. Pour arrêter les services, exécutez `docker compose down`. Les modèles
+importés, rendus et fiches restent dans `donnees/` sur la machine hôte. Consultez le
+[guide d'installation et de déploiement](docs/technique/deploiement.md) pour les détails, le suivi
+des traitements et le dépannage.
+
+---
+
+## 3. Le pipeline
 
 ```
         INDEXATION HORS LIGNE (lente, une fois par modèle)                  RECHERCHE (rapide)
@@ -45,16 +74,17 @@ contradictions, on les remonte.
   │                            rendu.json         (texte +    │        │                        │
   │                                               vecteur)    │        │  requête NL ──► top-k  │
   └───────────────────────────────────────────────────────────┘        └────────────────────────┘
-        Blender headless        qwen3-vl:instruct                          embeddinggemma
-                                gemma4:12b                                 (requête seule)
+        Blender headless        qwen3-vl:8b-instruct                       embeddinggemma
+                                qwen3.8:27b                                (requête seule)
                                 embeddinggemma
 ```
 
-Tout passe par **Ollama en local** (API REST). Aucun service cloud, jamais.
+L'inférence passe par l'API REST d'**Ollama**, sur le serveur distant indiqué par `OLLAMA_BASE_URL`.
+Docker Compose ne lance pas de serveur Ollama local.
 
 ---
 
-## 3. Le découpage en 3 lots
+## 4. Le découpage en 3 lots
 
 **La règle qui rend les lots indépendants : un lot ne connaît jamais le code d'un autre lot. Il ne
 connaît que des fichiers JSON sur le disque.**
@@ -92,11 +122,11 @@ les PNG et un manifeste valide, et relancer la commande ne refait pas le travail
 
 **Mission** : transformer des images en texte + vecteur.
 
-- pour chaque vue, appeler le **VLM** (`qwen3-vl:instruct`) avec un **schéma JSON contraint** —
+- pour chaque vue, appeler le **VLM** (`qwen3-vl:8b-instruct`) avec un **schéma JSON contraint** —
   interdiction du texte libre, on veut du JSON typé ;
 - consigne stricte dans le prompt : décrire **uniquement ce qui est visible sur cette vue**, ne rien
   déduire, ne rien inventer sur les faces cachées ;
-- appeler le **LLM** (`gemma4:12b`) avec les N descriptions pour produire la fiche unifiée : titre,
+- appeler le **LLM** (`qwen3.8:27b`) avec les N descriptions pour produire la fiche unifiée : titre,
   description 360°, mots-clés, catégorie, couleurs, état, **et la liste des divergences entre vues** ;
 - vectoriser la description avec `embeddinggemma` ;
 - écrire le `fiche_modele.json`.
@@ -132,7 +162,7 @@ des requêtes dont on connaît d'avance le bon résultat.
 
 ---
 
-## 4. Les contrats
+## 5. Les contrats
 
 Deux fichiers JSON + un journal. C'est tout. Ils sont validés par des modèles **Pydantic** dans
 `backend/src/contrats/`, en mode strict (`extra="forbid"`, `frozen=True`) : un champ en
@@ -283,7 +313,7 @@ serait pris pour un succès. Relancer l'indexation reprend exactement là où el
 
 ---
 
-## 5. Arborescence du dépôt
+## 6. Arborescence du dépôt
 
 ```
 3d-gallery-search/
@@ -326,63 +356,37 @@ serait pris pour un succès. Relancer l'indexation reprend exactement là où el
 
 ---
 
-## 6. Configuration
+## 7. Configuration
 
-Rien de codé en dur. Tout dans `.env` (non versionné), avec un `.env.example` à jour dans le dépôt.
-
-```dotenv
-# Ollama (instance locale IUT)
-OLLAMA_BASE_URL=http://xxx.xxx.xxx.xxx:11434
-MODELE_VLM=qwen3-vl:instruct
-MODELE_LLM=gemma4:12b
-MODELE_EMBEDDING=embeddinggemma
-DIMENSION_EMBEDDING=768
-OLLAMA_TIMEOUT_S=180
-OLLAMA_TENTATIVES=3
-
-# Rendu
-BLENDER_BIN=blender
-NB_VUES=6
-RESOLUTION_RENDU=512
-RESOLUTION_VIGNETTE=256
-
-# Chemins
-DOSSIER_MODELES=./donnees/modeles
-DOSSIER_RENDUS=./donnees/rendus
-DOSSIER_FICHES=./donnees/fiches
-CHEMIN_CHROMA=./donnees/chroma
-CHEMIN_JOURNAL=./donnees/journal/indexation.jsonl
-```
-
-Les noms de modèles doivent pouvoir être changés **sans toucher au code**.
+Copier `.env.example` vers `.env` (non versionné), puis renseigner `OLLAMA_BASE_URL` avec
+l'adresse d'un serveur Ollama distant joignable. Les modèles VLM, LLM et embedding indiqués dans
+`.env` doivent être disponibles sur ce serveur. Compose ne démarre pas son propre Ollama.
+`DIMENSION_EMBEDDING` doit correspondre au modèle d'embedding configuré; les autres paramètres,
+notamment les chemins de données et le contexte Ollama, sont documentés dans `.env.example`.
 
 ---
 
-## 7. Installation et lancement
+## 8. Traitement avec Docker Compose
 
-Docker Compose démarre toute la chaîne : un indexeur surveille `donnees/modeles/`, rend chaque
-nouveau modèle avec Blender (Lot A) et écrit sa fiche via le serveur Ollama distant de
-`OLLAMA_BASE_URL` (Lot B) ; l'API indexe les fiches au fil de l'eau et sert la galerie (Lot C).
-Un modèle téléversé depuis la galerie est traité automatiquement, en quelques minutes.
-Copier `.env.example` en `.env` et y renseigner l'adresse du serveur Ollama avant le premier
-lancement.
+- `indexeur` surveille `donnees/modeles/`, rend les nouveaux modèles avec Blender (Lot A), puis
+  génère les fiches avec Ollama (Lot B).
+- `backend` indexe les fiches dans ChromaDB au démarrage puis toutes les 10 secondes (Lot C).
+- `frontend` sert la galerie Vue sur le port configuré par `WEB_PORT` (8080 par défaut).
 
-Depuis la racine du dépôt :
-
-```powershell
-docker compose up --build
-```
-
-La galerie est disponible sur <http://localhost:8080> et la documentation OpenAPI sur
-<http://localhost:8000/docs>. Détails dans `docs/technique/deploiement.md`. Pour arrêter les services :
+Un import depuis la galerie est traité automatiquement. Les données restent dans `donnees/` sur la
+machine hôte après l'arrêt des conteneurs. Pour consulter les journaux :
 
 ```powershell
-docker compose down
+docker compose logs -f indexeur
+docker compose logs -f backend
 ```
+
+Pour le suivi des importations, les données de démonstration et le dépannage, consultez le
+[guide d'installation et de déploiement](docs/technique/deploiement.md).
 
 ---
 
-## 8. Conventions
+## 9. Conventions
 
 - **Français partout** : noms de champs JSON, contenus générés, interface, messages du journal,
   commentaires. Les clés JSON sont **sans accent** (`date_rendu`, pas `daté_rendu`).
@@ -395,7 +399,7 @@ docker compose down
 
 ---
 
-## 9. Checklist des exigences du sujet
+## 10. Checklist des exigences du sujet
 
 - **Robustesse Ollama** : serveur éteint, erreur 500, timeout, dépassement de contexte, JSON
   malformé en sortie de modèle. Chaque cas est géré et journalisé, aucun ne fait planter le
@@ -413,7 +417,7 @@ docker compose down
 
 ---
 
-## 10. Répartition et suivi
+## 11. Répartition et suivi
 
 | Lot                                                 | Responsable |
 |-----------------------------------------------------|-------------|

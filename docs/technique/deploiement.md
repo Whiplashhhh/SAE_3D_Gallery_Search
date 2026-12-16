@@ -3,14 +3,12 @@
 ## Prérequis
 
 - Docker Desktop démarré avec le plugin Docker Compose.
-- Une connexion Internet au premier lancement pour récupérer les images Docker et le modèle
-  Ollama `embeddinggemma`.
+- Un fichier `.env` à la racine (copie de `.env.example`) avec `OLLAMA_BASE_URL` pointant vers un
+  serveur Ollama distant joignable. Les modèles VLM, LLM et embedding configurés doivent y être
+  disponibles; Compose ne démarre pas son propre serveur Ollama.
+- Une connexion Internet pour récupérer les images Docker et Blender pendant la construction.
 - Pour un lancement hors Docker avec le Lot A, Blender doit être installé et accessible via
   `BLENDER_BIN` (par défaut `blender`). L'image backend Docker l'installe automatiquement.
-- Un fichier `.env` à la racine (copie de `.env.example`) dont `OLLAMA_BASE_URL` pointe vers le
-  serveur Ollama distant de l'IUT : Docker ne lance pas d'Ollama local. Le VLM, le LLM et le
-  modèle d'embedding du `.env` doivent y être installés.
-- Une connexion Internet au premier lancement pour récupérer les images Docker et Blender.
 - Assez d'espace disque pour les images et les données persistantes. Le premier téléchargement peut
   prendre plusieurs minutes.
 
@@ -30,7 +28,8 @@ Adresses locales :
 | Documentation OpenAPI | <http://localhost:8000/docs> |
 | Santé API | <http://localhost:8080/api/sante> |
 
-Compose démarre trois services, qui ne communiquent que par les fichiers de `donnees/` :
+Compose démarre trois services. Les Lots A, B et C partagent les fichiers de `donnees/`; Ollama est
+un service distant configuré par `OLLAMA_BASE_URL` :
 
 1. **`indexeur`** (Lots A puis B, `backend/scripts/surveiller_modeles.py`) : toutes les 10 s, il
    cherche les nouveaux modèles de `donnees/modeles/`. Blender rend chacun dans
@@ -43,8 +42,9 @@ Compose démarre trois services, qui ne communiquent que par les fichiers de `do
 3. **`frontend`** : la galerie, qui passe par Nginx pour joindre l'API.
 
 Pour ajouter un modèle, le téléverser depuis la page « Ajouter » de la galerie ou le déposer dans
-`donnees/modeles/` (une archive `.zip` est dézippée une fois). Un fichier téléversé est nommé
-d'après son futur `id_modele` : la page détail du modèle peut donc afficher son aperçu 3D.
+`donnees/modeles/` (une archive `.zip` y est dézippée une fois). Un import depuis la galerie est
+suivi comme un lot et traité automatiquement. Le dépôt direct dans le dossier est également détecté
+par l'indexeur.
 
 Dans le conteneur, Blender rend avec Cycles sur CPU (`MOTEUR_RENDU=CYCLES`) : EEVEE demande une
 carte graphique.
@@ -72,9 +72,10 @@ Arrêter les conteneurs :
 docker compose down
 ```
 
-Les rendus, fiches, index et journal sont écrits dans `donnees/` sur la machine hôte (montée dans
-les conteneurs), avec l'utilisateur `HOST_UID:HOST_GID` du `.env` (1000 par défaut). Supprimer un
-dossier de `donnees/rendus/` ou `donnees/fiches/` force son recalcul.
+Les modèles importés, rendus, fiches, index et journal sont écrits dans `donnees/` sur la machine
+hôte, montée dans les conteneurs. `docker compose down` ne supprime pas ces données; elles restent
+dans ce dossier. Compose utilise `HOST_UID:HOST_GID` (1000 par défaut) pour les fichiers créés sous
+Linux. Supprimer un dossier de `donnees/rendus/` ou `donnees/fiches/` force son recalcul.
 
 ### Fiches de démonstration
 
@@ -106,8 +107,8 @@ sont cumulés pour les modèles du lot. Les compteurs de tokens proviennent des 
 Ollama ne les fournit pas, ils sont signalés comme indisponibles. Le rendu Blender et l'indexation
 Chroma n'utilisent pas de tokens IA.
 
-Les scripts des Lots A, B et C peuvent être lancés manuellement dans le conteneur backend; Compose
-leur partage les mêmes répertoires persistants que l'API pour que l'avancement soit visible.
+Compose lance automatiquement le service `indexeur` pour les Lots A/B et l'API synchronise le Lot C.
+Il n'est pas nécessaire de lancer manuellement les scripts de traitement après un import.
 
 ## Développement sans Docker
 
@@ -119,9 +120,9 @@ npm ci
 npm run dev
 ```
 
-Le backend local requiert Python 3.11 à 3.14, `uv` et une instance Ollama joignable. Sa configuration
-est chargée depuis les variables d'environnement et `.env`; les valeurs requises sont listées dans
-`backend/src/config.py`. Depuis `backend/` :
+Le backend local requiert Python 3.11 à 3.14, `uv`, Blender pour le Lot A, et un serveur Ollama
+joignable avec les modèles configurés. Depuis la racine, copiez `.env.example` vers `.env`, puis
+renseignez `OLLAMA_BASE_URL`. Depuis `backend/` :
 
 ```powershell
 uv sync --locked
