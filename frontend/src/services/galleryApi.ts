@@ -111,14 +111,6 @@ function getColorValue(color: string) {
   return colorValues[color.toLocaleLowerCase().trim()] || '#e5e8f7'
 }
 
-/** Uniformise accents et casse avant de comparer les termes de recherche. */
-function normalize(value: string) {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLocaleLowerCase()
-}
-
 /** Adapte les noms du contrat français de l'API au modèle consommé par Vue. */
 function toModel(
   model: ApiModelInfo | SearchResponse['resultats'][number],
@@ -214,6 +206,21 @@ export async function listImportations(): Promise<ImportationProgression[]> {
 /** Récupère le détail persistant d'une importation. */
 export async function getImportation(id: string): Promise<ImportationProgression> {
   return request<ImportationProgression>(`/api/imports/${encodeURIComponent(id)}`)
+  if (!response.ok) {
+    // Un 413 sans JSON vient de Nginx, qui refuse la requête avant qu'elle atteigne l'API
+    let detail =
+      response.status === 413
+        ? "L'import est trop volumineux : il ne doit pas dépasser 200 Mo."
+        : `L'API a répondu avec le statut ${response.status}.`
+    try {
+      const body = (await response.json()) as { detail?: string }
+      if (body.detail) detail = body.detail
+    } catch {
+      // Le message de statut reste utile si l'API ne renvoie pas de JSON.
+    }
+    throw new Error(detail)
+  }
+  return response.json() as Promise<ApiModelInfo[]>
 }
 
 /** Supprime un modèle via son identifiant encodé dans l'URL. */
@@ -250,6 +257,11 @@ export async function getModel(id: string): Promise<GalleryModelDetail> {
   }
 }
 
+/** Adresse d'une image rendue par Blender : « vignette » ou le nom d'une vue de la fiche. */
+export function imageUrl(id: string, nom: string): string {
+  return `/api/modeles/${encodeURIComponent(id)}/images/${encodeURIComponent(nom)}`
+}
+
 /** Récupère le fichier source pour l'afficher dans ModelViewer. */
 export async function getModelFile(id: string): Promise<File> {
   const response = await fetch(`/api/modeles/${encodeURIComponent(id)}/fichier`)
@@ -263,9 +275,32 @@ export async function getModelFile(id: string): Promise<File> {
 }
 
 /**
+ * Similarité cosinus sous laquelle un modèle n'est montré qu'à la demande. Mesuré sur le
+ * catalogue de test : un modèle pertinent obtient 0,32 à 0,65, un modèle hors
+ * sujet 0,15 à 0,26 sur une requête courte (jusqu'à 0,30 sur une longue).
+ */
+export const SEUIL_PERTINENCE = 0.3
+
+/**
+ * Libellé affiché à la place du score brut : une similarité cosinus entre une
+ * requête courte et une description reste bien sous 100 %, même pour le bon
+ * modèle, et un pourcentage laisserait croire à une mauvaise correspondance.
+ */
+export function relevanceLabel(score: number): string {
+  if (score >= 0.45) return 'Très pertinent'
+  if (score >= 0.35) return 'Pertinent'
+  if (score >= SEUIL_PERTINENCE) return 'Peut correspondre'
+  return 'Peu pertinent'
+}
+
+/** Un modèle du catalogue (sans score) ou au-dessus du seuil est affiché d'emblée. */
+export function isRelevant(model: GalleryModel): boolean {
+  return model.score === undefined || model.score >= SEUIL_PERTINENCE
+}
+
+/**
  * Recherche dans l'API en conservant son classement par score.
- * Un texte vide charge le catalogue ; sinon, un filtre local exige que chaque
- * terme normalisé figure dans les champs affichables du modèle.
+ * Un texte vide charge le catalogue ; sinon, les résultats sont ceux de l'API, tels quels.
  */
 export async function searchModels(query: string, categorie?: string): Promise<GalleryModel[]> {
   if (!query.trim()) {
@@ -290,14 +325,7 @@ export async function searchModels(query: string, categorie?: string): Promise<G
     throw new Error(`L'API a répondu avec le statut ${httpResponse.status}.`)
   }
   const response = (await httpResponse.json()) as SearchResponse
-  const terms = normalize(query).split(/\s+/).filter(Boolean)
-
-  return response.resultats
-    .map((result) => toModel(result, result.score))
-    .filter((model) => {
-      const searchableText = normalize(
-        [model.title, model.description, model.category, model.color, ...model.tags].join(' '),
-      )
-      return terms.every((term) => searchableText.includes(term))
-    })
+  // Pas de filtre par mot ici : la recherche est sémantique (« oiseau » doit trouver
+  // une colombe), l'ordre et le choix des résultats sont ceux de l'API.
+  return response.resultats.map((result) => toModel(result, result.score))
 }

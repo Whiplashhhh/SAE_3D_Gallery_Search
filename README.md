@@ -360,9 +360,12 @@ Les noms de modèles doivent pouvoir être changés **sans toucher au code**.
 
 ## 7. Installation et lancement
 
-Docker Compose démarre l'API, la galerie Vue et une instance locale d'Ollama.
-Au premier lancement, Docker télécharge Ollama et le modèle `embeddinggemma` ;
-ce téléchargement peut prendre quelques minutes.
+Docker Compose démarre toute la chaîne : un indexeur surveille `donnees/modeles/`, rend chaque
+nouveau modèle avec Blender (Lot A) et écrit sa fiche via le serveur Ollama distant de
+`OLLAMA_BASE_URL` (Lot B) ; l'API indexe les fiches au fil de l'eau et sert la galerie (Lot C).
+Un modèle téléversé depuis la galerie est traité automatiquement, en quelques minutes.
+Copier `.env.example` en `.env` et y renseigner l'adresse du serveur Ollama avant le premier
+lancement.
 
 Depuis la racine du dépôt :
 
@@ -371,8 +374,7 @@ docker compose up --build
 ```
 
 La galerie est disponible sur <http://localhost:8080> et la documentation OpenAPI sur
-<http://localhost:8000/docs>. Les fiches de démonstration sont préparées avec
-des embeddings Ollama au démarrage. Pour arrêter les services :
+<http://localhost:8000/docs>. Détails dans `docs/technique/deploiement.md`. Pour arrêter les services :
 
 ```powershell
 docker compose down

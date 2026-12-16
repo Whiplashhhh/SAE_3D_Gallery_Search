@@ -90,6 +90,7 @@ def main() -> None:
         config.modele_embedding,
         timeout_s=config.ollama_timeout_s,
         tentatives=config.ollama_tentatives,
+        num_ctx=config.ollama_num_ctx,
     ) as client:
         chemin = indexer_modele(manifeste, client, config=config, racine=racine)
 

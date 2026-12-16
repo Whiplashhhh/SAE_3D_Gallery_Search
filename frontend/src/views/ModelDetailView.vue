@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { defineAsyncComponent, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import ModelRender from '../components/ModelRender.vue'
 import { getModel, getModelFile, type GalleryModelDetail } from '../services/galleryApi'
 import './ModelDetailView.css'
 
@@ -104,9 +105,16 @@ watch(
         </section>
 
         <section class="detail-section" aria-labelledby="views-title">
-          <h2 id="views-title">Descriptions par vue</h2>
+          <h2 id="views-title">Vues rendues et descriptions</h2>
           <div class="view-description-list">
             <article v-for="view in model.par_vue" :key="view.nom" class="view-description">
+              <!-- Image que le VLM a décrite : aperçu de tout format, textures comprises -->
+              <ModelRender
+                class="view-render"
+                :model-id="model.id"
+                :nom="view.nom"
+                :alt="`Vue ${view.nom} de ${model.title}`"
+              />
               <h3>{{ view.nom }}</h3>
               <p>{{ view.description }}</p>
             </article>

@@ -152,8 +152,8 @@ function removeSelectedFolder(nomDossier: string) {
 }
 
 /**
- * Envoie le lot puis indique qu'il reste à traiter par les Lots A et B
- * avant que le Lot C puisse l'indexer et le rendre recherchable.
+ * Envoie le lot : l'indexeur rend (Lot A) et décrit (Lot B) chaque modèle, puis l'API
+ * l'indexe (Lot C) dès que sa fiche existe.
  */
 async function submit() {
   if (!selectedFiles.value.length) {
@@ -172,6 +172,8 @@ async function submit() {
     })
     importationCreee.value = resultat.importation.id
     success.value = `${resultat.modeles.length} modèle(s) reçu(s). Consultez le détail pour voir les prochaines étapes.`
+    const modeles = await uploadModels(selectedFiles.value)
+    success.value = `${modeles.length} modèle(s) détecté(s) dans les fichiers contrôlés. Leur rendu puis leur description démarrent automatiquement : ils apparaîtront dans le catalogue d'ici quelques minutes.`
     uploaded.value = true
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "Impossible d'ajouter le modèle."
@@ -207,7 +209,7 @@ async function submit() {
           <strong>{{ fileLabel }}</strong>
           <small
             >Déposez vos fichiers ou cliquez ici · OBJ, GLTF, GLB, STL, FBX ou ZIP · 50 Mo par
-            fichier, 200 Mo par lot</small
+            fichier (ZIP : 200 Mo), 200 Mo par lot</small
           >
           <small v-if="selectedFiles.length">
             {{ modelFiles.length }} modèle(s) détecté(s),

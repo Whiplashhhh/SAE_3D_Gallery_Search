@@ -2,17 +2,17 @@ import json
 from pathlib import Path
 
 from contrats import FicheModele
-from src.config import obtenir_config
+from src.config import RACINE, obtenir_config
 from src.ollama.client import ClientOllama
 
 BASE_DIR = Path(__file__).resolve().parents[1]
 SOURCE_DIR = BASE_DIR / "seed" / "fiches"
-DATA_DIR = BASE_DIR / "data" / "fiches"
 
 
 def main() -> None:
     configuration = obtenir_config()
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    dossier_fiches = RACINE / configuration.dossier_fiches
+    dossier_fiches.mkdir(parents=True, exist_ok=True)
 
     with ClientOllama(
         str(configuration.ollama_base_url),
@@ -23,7 +23,7 @@ def main() -> None:
         for source in sorted(SOURCE_DIR.glob("*.json")):
             donnees = json.loads(source.read_text(encoding="utf-8"))
             identifiant = donnees["id_modele"]
-            destination = DATA_DIR / f"{identifiant}.json"
+            destination = dossier_fiches / f"{identifiant}.json"
             if destination.exists():
                 continue
 

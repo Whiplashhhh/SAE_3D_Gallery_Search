@@ -7,7 +7,7 @@ Fichier de tests liés à la configuration des variables d'environnement
 import pytest
 from pydantic import ValidationError
 
-from config import Config
+from config import RACINE, Config
 
 MINIMAL = {
     "OLLAMA_BASE_URL": "http://10.0.0.5:11434",
@@ -59,3 +59,15 @@ def test_config_gelee(monkeypatch, tmp_path):
     config = construire(monkeypatch, tmp_path)
     with pytest.raises(ValidationError):
         config.nb_vues = 12
+
+def test_num_ctx_optionnel(monkeypatch, tmp_path):
+    assert construire(monkeypatch, tmp_path).ollama_num_ctx is None
+    assert construire(monkeypatch, tmp_path, OLLAMA_NUM_CTX=8192).ollama_num_ctx == 8192
+
+
+def test_chemin_journal_relatif_part_de_la_racine(monkeypatch, tmp_path):
+    # Le journal ne doit pas dépendre du dossier d'où la commande est lancée
+    config = construire(monkeypatch, tmp_path, CHEMIN_JOURNAL="./donnees/journal/indexation.jsonl")
+    assert config.chemin_journal == RACINE / "donnees" / "journal" / "indexation.jsonl"
+    absolu = tmp_path / "journal.jsonl"
+    assert construire(monkeypatch, tmp_path, CHEMIN_JOURNAL=str(absolu)).chemin_journal == absolu

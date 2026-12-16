@@ -7,6 +7,8 @@ import {
   type GalleryModel,
   type ImportationProgression,
 } from '../services/galleryApi'
+import ModelRender from '../components/ModelRender.vue'
+import { listModels, type GalleryModel } from '../services/galleryApi'
 
 const router = useRouter()
 const query = ref('')
@@ -140,7 +142,9 @@ function search() {
           :to="{ name: 'model-detail', params: { id: product.id } }"
         >
           <div class="product-image" :style="{ '--product-color': product.color }">
-            <span>{{ product.emoji }}</span>
+            <ModelRender :model-id="product.id" nom="vignette" :alt="`Aperçu de ${product.title}`">
+              <span>{{ product.emoji }}</span>
+            </ModelRender>
             <small>{{ product.category }}</small>
           </div>
           <div class="product-info">

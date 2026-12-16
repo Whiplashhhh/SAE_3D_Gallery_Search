@@ -8,8 +8,9 @@
 # Donnees et artefacts d'execution
 backend/data/
 donnees/chroma/
-donnees/modeles/maison_low_poly/
-donnees/modeles/tonneau_bois/
+# Modèles téléversés depuis la galerie : données locales. Les exemples déjà suivis
+# (maison_low_poly, tonneau_bois) le restent ; en ajouter un demande git add -f.
+donnees/modeles/*
 donnees/rendus/
 donnees/fiches/
 donnees/journal/

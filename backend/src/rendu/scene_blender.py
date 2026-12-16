@@ -240,6 +240,29 @@ def creer_camera():
     return cam
 
 
+VARIABLE_MOTEUR = "MOTEUR_RENDU"
+"""Variable d'environnement qui impose le moteur (ex : CYCLES dans Docker, sans carte graphique)."""
+
+ECHANTILLONS_CYCLES = 32
+"""Assez avec le débruitage pour une image de 512 px, sans rendre le calcul CPU trop long."""
+
+
+def choisir_moteur(scene) -> None:
+    """Applique MOTEUR_RENDU s'il est défini ; sinon Blender garde son moteur par défaut.
+
+    EEVEE a besoin d'OpenGL : il échoue dans un conteneur sans carte graphique,
+    d'où CYCLES sur CPU dans ce cas.
+    """
+    moteur = os.environ.get(VARIABLE_MOTEUR)
+    if not moteur:
+        return
+    scene.render.engine = moteur
+    if moteur == "CYCLES":
+        scene.cycles.device = "CPU"
+        scene.cycles.samples = ECHANTILLONS_CYCLES
+        scene.cycles.use_denoising = True
+
+
 def configurer_rendu(resolution: int) -> None:
     """Fond blanc pur, couleurs non retouchées et sortie PNG carrée."""
     scene = bpy.context.scene
@@ -252,6 +275,8 @@ def configurer_rendu(resolution: int) -> None:
         fond.inputs[0].default_value = (1.0, 1.0, 1.0, 1.0)
 
     scene.view_settings.view_transform = "Standard"
+
+    choisir_moteur(scene)
 
     scene.render.resolution_x = resolution
     scene.render.resolution_y = resolution

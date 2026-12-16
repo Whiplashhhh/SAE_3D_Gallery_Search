@@ -1,53 +1,28 @@
+# Ollama n'est pas lancé ici : on utilise le serveur distant de OLLAMA_BASE_URL (.env).
 services:
-  ollama:
-    image: ollama/ollama
-    environment:
-      OLLAMA_HOST: 0.0.0.0:11434
+  # Lots A puis B : surveille donnees/modeles (fichiers déposés ou téléversés depuis la galerie),
+  # rend chaque nouveau modèle puis écrit sa fiche. Ce qui est déjà fait est sauté.
+  indexeur:
+    build:
+      context: ./backend
+      target: indexeur
+    env_file: .env
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
     volumes:
-      - ollama-models:/root/.ollama
-    ports:
-      - "127.0.0.1:11434:11434"
-    healthcheck:
-      test: ["CMD", "ollama", "list"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
+      - ./donnees:/app/donnees
+    # Transmet l'arrêt du conteneur au script (et à Blender) au lieu d'attendre 10 s
+    init: true
     restart: unless-stopped
 
-  ollama-models:
-    image: ollama/ollama
-    depends_on:
-      ollama:
-        condition: service_healthy
-    environment:
-      OLLAMA_HOST: http://ollama:11434
-    entrypoint: ["ollama", "pull"]
-    command: ["${MODELE_EMBEDDING:-embeddinggemma}"]
-    volumes:
-      - ollama-models:/root/.ollama
-    restart: "no"
-
+  # Lot C : indexe les fiches dans ChromaDB au démarrage puis toutes les 10 s.
   backend:
     build:
       context: ./backend
-    environment:
-      OLLAMA_BASE_URL: http://ollama:11434
-      MODELE_VLM: ${MODELE_VLM:-qwen3-vl:instruct}
-      MODELE_LLM: ${MODELE_LLM:-gemma4:12b}
-      MODELE_EMBEDDING: ${MODELE_EMBEDDING:-embeddinggemma}
-      DIMENSION_EMBEDDING: ${DIMENSION_EMBEDDING:-768}
-      OLLAMA_TIMEOUT_S: ${OLLAMA_TIMEOUT_S:-180}
-      BLENDER_BIN: blender
-      DOSSIER_MODELES: /app/data/models
-      DOSSIER_RENDUS: /app/data/rendus
-      DOSSIER_FICHES: /app/data/fiches
-      CHEMIN_CHROMA: /app/data/vector_store
-      CHEMIN_JOURNAL: /app/data/journal/indexation.jsonl
+      target: api
+    env_file: .env
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
     volumes:
-      - backend-data:/app/data
-    depends_on:
-      ollama-models:
-        condition: service_completed_successfully
+      - ./donnees:/app/donnees
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     restart: unless-stopped
@@ -60,7 +35,3 @@ services:
     ports:
       - "${WEB_PORT:-8080}:80"
     restart: unless-stopped
-
-volumes:
-  backend-data:
-  ollama-models:
