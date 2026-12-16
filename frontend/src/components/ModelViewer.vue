@@ -25,6 +25,7 @@ import './ModelViewer.css'
 const props = defineProps<{
   file: File
   resources?: File[]
+  resourceBaseUrl?: string
 }>()
 
 const container = ref<HTMLDivElement | null>(null)
@@ -60,18 +61,18 @@ function disposeModel(model: Object3D) {
 function fitModel(model: Object3D) {
   const bounds = new Box3().setFromObject(model)
   const size = bounds.getSize(new Vector3())
-  const center = bounds.getCenter(new Vector3())
   const maxDimension = Math.max(size.x, size.y, size.z)
 
   if (!Number.isFinite(maxDimension) || maxDimension <= 0) {
     throw new Error('Le fichier ne contient pas de géométrie 3D exploitable.')
   }
 
-  model.position.sub(center)
   model.scale.multiplyScalar(2.4 / maxDimension)
+  const scaledCenter = new Box3().setFromObject(model).getCenter(new Vector3())
+  model.position.sub(scaledCenter)
 }
 
-function createLoadingManager(files: File[]) {
+function createLoadingManager(files: File[], resourceBaseUrl?: string) {
   const manager = new LoadingManager()
   const resourceUrls = new Map<string, string>()
   objectUrls = files.map((file) => {
@@ -81,17 +82,29 @@ function createLoadingManager(files: File[]) {
   })
   manager.setURLModifier((url) => {
     const filename = decodeURIComponent(url.split(/[?#]/, 1)[0] || '')
+      .replace(/\\/g, '/')
       .split('/')
       .pop()
       ?.toLocaleLowerCase()
-    return (filename && resourceUrls.get(filename)) || url
+    const localResource = filename && resourceUrls.get(filename)
+    if (localResource) return localResource
+    if (resourceBaseUrl && filename && !/^(https?:|data:|blob:)/i.test(url)) {
+      return `${resourceBaseUrl}/${encodeURIComponent(filename)}`
+    }
+    return url
   })
   return manager
 }
 
 async function loadModel(file: File, resources: File[]): Promise<Object3D> {
   const extension = file.name.split('.').pop()?.toLocaleLowerCase()
-  const manager = createLoadingManager([file, ...resources])
+  const manager = createLoadingManager([file, ...resources], props.resourceBaseUrl)
+
+  if (extension === 'fbx') {
+    const { FBXLoader } = await import('three/addons/loaders/FBXLoader.js')
+    const loader = new FBXLoader(manager)
+    return loader.parse(await file.arrayBuffer(), '')
+  }
 
   if (extension === 'gltf' || extension === 'glb') {
     const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js')
@@ -104,15 +117,33 @@ async function loadModel(file: File, resources: File[]): Promise<Object3D> {
 
   if (extension === 'obj') {
     const content = await file.text()
-    const materialFile = resources.find((resource) =>
-      resource.name.toLocaleLowerCase().endsWith('.mtl'),
+    const materialName = content.match(/^mtllib\s+(.+)$/im)?.[1]?.trim()
+    const materialFilename = materialName?.replace(/\\/g, '/').split('/').pop()
+    const materialFile = resources.find(
+      (resource) => resource.name.toLocaleLowerCase() === materialFilename?.toLocaleLowerCase(),
     )
     const { OBJLoader } = await import('three/addons/loaders/OBJLoader.js')
     const loader = new OBJLoader(manager)
-    if (materialFile) {
+    if (materialFile || (materialFilename && props.resourceBaseUrl)) {
       const { MTLLoader } = await import('three/addons/loaders/MTLLoader.js')
       const materialLoader = new MTLLoader(manager)
-      loader.setMaterials(materialLoader.parse(await materialFile.text(), ''))
+      let materialText: string
+      if (materialFile) {
+        materialText = await materialFile.text()
+      } else if (materialFilename && props.resourceBaseUrl) {
+        const response = await fetch(
+          `${props.resourceBaseUrl}/${encodeURIComponent(materialFilename)}`,
+        )
+        if (!response.ok) {
+          throw new Error(
+            `Impossible de charger le fichier associé ${materialFilename} (HTTP ${response.status}).`,
+          )
+        }
+        materialText = await response.text()
+      } else {
+        throw new Error('Le fichier de matériaux est introuvable.')
+      }
+      loader.setMaterials(materialLoader.parse(materialText, ''))
     }
     return loader.parse(content)
   }

@@ -30,6 +30,34 @@ def _ajouter_fiche_indexee(client: TestClient, identifiant: str) -> None:
     )
 
 
+def _ecrire_manifeste_source(client: TestClient, identifiant: str, source: Path) -> None:
+    chemin_relatif = source.relative_to(client.app.state.project_root).as_posix()
+    manifeste = {
+        "version": "1.0",
+        "id_modele": identifiant,
+        "fichier_source": chemin_relatif,
+        "sha256": f"{identifiant}{'0' * 48}",
+        "date_rendu": "2026-01-01T00:00:00Z",
+        "moteur": "blender",
+        "resolution": [512, 512],
+        "nombre_vues": 1,
+        "vues": [
+            {
+                "nom": "avant_droite_haut",
+                "chemin": f"rendus/{identifiant}/avant_droite_haut.png",
+                "azimut": 45.0,
+                "elevation": 35.0,
+            }
+        ],
+        "vignette": f"rendus/{identifiant}/vignette.png",
+    }
+    chemin_manifeste = (
+        client.app.state.rendus_dir / identifiant / "manifeste_rendu.json"
+    )
+    chemin_manifeste.parent.mkdir(parents=True, exist_ok=True)
+    chemin_manifeste.write_text(json.dumps(manifeste), encoding="utf-8")
+
+
 class FauxOllama:
     def est_joignable(self) -> bool:
         return False
@@ -85,6 +113,7 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
     app.state.chargeur_fiches = chargeur
     app.state.models_dir = tmp_path / "models"
     app.state.rendus_dir = tmp_path / "rendus"
+    app.state.project_root = tmp_path
     app.state.ollama = FauxOllama()
     app.state.recherche = ServiceRecherche(chroma, embeddings, chargeur)
     app.include_router(router, prefix="/api")
@@ -110,6 +139,46 @@ def test_api_modele_existant_repond_200(client: TestClient):
     assert response.status_code == 200
     assert response.json()["id"] == ID_CHAISE
     assert response.json()["nom"] == "Chaise de bureau"
+
+
+def test_api_retrouve_le_fichier_source_dans_le_manifeste(client: TestClient):
+    source = client.app.state.models_dir / "maison" / "source" / "maison.fbx"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"fbx model")
+    texture = client.app.state.models_dir / "maison" / "textures" / "texture.png"
+    texture.parent.mkdir(parents=True)
+    texture.write_bytes(b"texture data")
+    _ecrire_manifeste_source(client, ID_CHAISE, source)
+
+    details = client.get(f"/api/modeles/{ID_CHAISE}")
+    fichier = client.get(f"/api/modeles/{ID_CHAISE}/fichier")
+    ressource = client.get(f"/api/modeles/{ID_CHAISE}/ressources/texture.png")
+    telechargement = client.get(f"/api/modeles/{ID_CHAISE}/telecharger")
+
+    assert details.status_code == 200
+    assert details.json()["fichier_3d_disponible"] is True
+    assert (fichier.status_code, fichier.content) == (200, b"fbx model")
+    assert (ressource.status_code, ressource.content) == (200, b"texture data")
+    assert (telechargement.status_code, telechargement.content) == (200, b"fbx model")
+    assert 'filename="maison.fbx"' in telechargement.headers["content-disposition"]
+
+
+def test_api_ne_sert_pas_une_source_de_manifeste_hors_du_dossier_modeles(
+    client: TestClient,
+):
+    source = client.app.state.project_root / "private" / "outside.obj"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"not a model")
+    _ecrire_manifeste_source(client, ID_CHAISE, source)
+
+    details = client.get(f"/api/modeles/{ID_CHAISE}")
+    fichier = client.get(f"/api/modeles/{ID_CHAISE}/fichier")
+    ressource = client.get(f"/api/modeles/{ID_CHAISE}/ressources/outside.png")
+
+    assert details.status_code == 200
+    assert details.json()["fichier_3d_disponible"] is False
+    assert fichier.status_code == 404
+    assert ressource.status_code == 404
 
 
 def test_api_catalogue_expose_une_date_pour_le_tri_des_nouveautes(client: TestClient):

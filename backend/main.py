@@ -90,6 +90,7 @@ app.state.indexation = indexation
 app.state.recherche = ServiceRecherche(chroma, embeddings, chargeur_fiches)
 app.state.models_dir = MODELS_DIR
 app.state.rendus_dir = RENDUS_DIR
+app.state.project_root = RACINE
 app.state.ollama = ollama
 app.state.fiches_dir = FICHES_DIR
 app.state.chargeur_fiches = chargeur_fiches

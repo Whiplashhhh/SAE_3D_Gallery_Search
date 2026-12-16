@@ -247,6 +247,11 @@ export function imageUrl(id: string, nom: string): string {
   return `/api/modeles/${encodeURIComponent(id)}/images/${encodeURIComponent(nom)}`
 }
 
+/** Adresse d'une texture ou d'un fichier associé au modèle. */
+export function modelResourceBaseUrl(id: string): string {
+  return `/api/modeles/${encodeURIComponent(id)}/ressources`
+}
+
 /** Récupère le fichier source pour l'afficher dans ModelViewer. */
 export async function getModelFile(id: string): Promise<File> {
   const response = await fetch(`/api/modeles/${encodeURIComponent(id)}/fichier`)

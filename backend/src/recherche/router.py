@@ -13,7 +13,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 
-from contrats import FicheModele
+from contrats import ContratInvalide, FicheModele, charger_manifeste
 
 from ..contrats.schemas.recherche import (
     EtapeImportation,
@@ -88,6 +88,11 @@ def get_rendus_dir(request: Request) -> Path:
     return request.app.state.rendus_dir
 
 
+def get_project_root(request: Request) -> Path:
+    """Fournit la racine à partir de laquelle les chemins des manifestes sont relatifs."""
+    return request.app.state.project_root
+
+
 def get_ollama(request: Request) -> ClientOllama:
     """Fournit le client Ollama utilisé par le contrôle de santé."""
     return request.app.state.ollama
@@ -98,27 +103,99 @@ def get_chargeur_fiches(request: Request) -> ChargeurFiches:
     return request.app.state.chargeur_fiches
 
 
-def trouver_fichier_modele(identifiant: str, models_dir: Path) -> Path | None:
-    """Retourne le fichier source du modèle, y compris dans un lot importé."""
+def trouver_fichier_modele(
+    identifiant: str,
+    models_dir: Path,
+    rendus_dir: Path,
+    project_root: Path,
+) -> Path | None:
+    """Retourne le fichier source direct, importé ou référencé par un manifeste."""
     for extension in FORMATS_MODELES_ACCEPTES:
         fichier = models_dir / f"{identifiant}{extension}"
         if fichier.is_file():
             return fichier
 
     source = _sources_importees(models_dir).get(identifiant)
+    if source is not None:
+        return _chemin_persistant(models_dir, source["fichier_source"])
+
+    chemin_manifeste = rendus_dir / identifiant / "manifeste_rendu.json"
+    if not chemin_manifeste.is_file():
+        return None
+    try:
+        manifeste = charger_manifeste(chemin_manifeste)
+    except ContratInvalide as erreur:
+        logger.exception("Manifeste de rendu invalide pour %s.", identifiant)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Le manifeste de rendu du modèle {identifiant} est invalide.",
+        ) from erreur
+
+    if manifeste.id_modele != identifiant:
+        logger.error("Le manifeste de rendu ne correspond pas au modèle %s.", identifiant)
+        return None
+
+    fichier = _chemin_persistant(project_root, manifeste.fichier_source)
+    if (
+        fichier is None
+        or not fichier.is_relative_to(models_dir.resolve())
+        or fichier.suffix.lower() not in FORMATS_MODELES_ACCEPTES
+    ):
+        return None
+    return fichier
+
+
+def trouver_ressource_modele(
+    identifiant: str,
+    nom: str,
+    models_dir: Path,
+    rendus_dir: Path,
+    project_root: Path,
+) -> Path | None:
+    """Retrouve une texture ou un fichier associé dans le dossier du modèle."""
+    if (
+        not nom
+        or "/" in nom
+        or "\\" in nom
+        or nom in {".", ".."}
+        or Path(nom).suffix.lower() not in FORMATS_ASSOCIES_ACCEPTES
+    ):
+        return None
+
+    source = trouver_fichier_modele(identifiant, models_dir, rendus_dir, project_root)
     if source is None:
         return None
-    return _chemin_persistant(models_dir, source["fichier_source"])
+
+    models_root = models_dir.resolve()
+    relative = source.relative_to(models_root)
+    if len(relative.parts) == 1:
+        return None
+    dossier_modele = models_root / relative.parts[0]
+    dossier = source.parent
+    while dossier.is_relative_to(dossier_modele):
+        candidats = [
+            chemin.resolve()
+            for chemin in dossier.rglob("*")
+            if chemin.is_file()
+            and chemin.name.casefold() == nom.casefold()
+            and chemin.suffix.lower() in FORMATS_ASSOCIES_ACCEPTES
+        ]
+        if len(candidats) == 1:
+            return candidats[0]
+        if len(candidats) > 1 or dossier == dossier_modele:
+            return None
+        dossier = dossier.parent
+    return None
 
 
-def _chemin_persistant(models_dir: Path, chemin_relatif: str | None) -> Path | None:
+def _chemin_persistant(base_dir: Path, chemin_relatif: str | None) -> Path | None:
     if not chemin_relatif:
         return None
     chemin = PurePosixPath(chemin_relatif)
     if chemin.is_absolute() or any(part in {".", ".."} for part in chemin.parts):
         return None
-    fichier = models_dir.joinpath(*chemin.parts).resolve()
-    if not fichier.is_relative_to(models_dir.resolve()) or not fichier.is_file():
+    fichier = base_dir.joinpath(*chemin.parts).resolve()
+    if not fichier.is_relative_to(base_dir.resolve()) or not fichier.is_file():
         return None
     return fichier
 
@@ -574,6 +651,8 @@ def get_modele(
     id: str,
     chargeur: Annotated[ChargeurFiches, Depends(get_chargeur_fiches)],
     models_dir: Annotated[Path, Depends(get_models_dir)],
+    rendus_dir: Annotated[Path, Depends(get_rendus_dir)],
+    project_root: Annotated[Path, Depends(get_project_root)],
 ):
     """Alias français de la route de consultation d'un modèle."""
     fiche = chargeur.obtenir(id)
@@ -584,7 +663,9 @@ def get_modele(
         **fiche_info(fiche).model_dump(),
         par_vue=[vue.model_dump() for vue in fiche.par_vue],
         divergences_entre_vues=fiche.divergences_entre_vues,
-        fichier_3d_disponible=trouver_fichier_modele(id, models_dir) is not None,
+        fichier_3d_disponible=(
+            trouver_fichier_modele(id, models_dir, rendus_dir, project_root) is not None
+        ),
     )
 
 
@@ -593,14 +674,35 @@ def get_fichier_modele(
     id: str,
     chargeur: Annotated[ChargeurFiches, Depends(get_chargeur_fiches)],
     models_dir: Annotated[Path, Depends(get_models_dir)],
+    rendus_dir: Annotated[Path, Depends(get_rendus_dir)],
+    project_root: Annotated[Path, Depends(get_project_root)],
 ):
     """Retourne le fichier source d'un modèle lorsqu'il est disponible."""
     if chargeur.obtenir(id) is None:
         raise HTTPException(status_code=404, detail="modèle introuvable")
 
-    fichier = trouver_fichier_modele(id, models_dir)
+    fichier = trouver_fichier_modele(id, models_dir, rendus_dir, project_root)
     if fichier is None:
         raise HTTPException(status_code=404, detail="fichier 3D indisponible")
+    return FileResponse(fichier, filename=fichier.name)
+
+
+@router.get("/modeles/{id}/ressources/{nom}")
+def get_ressource_modele(
+    id: str,
+    nom: str,
+    chargeur: Annotated[ChargeurFiches, Depends(get_chargeur_fiches)],
+    models_dir: Annotated[Path, Depends(get_models_dir)],
+    rendus_dir: Annotated[Path, Depends(get_rendus_dir)],
+    project_root: Annotated[Path, Depends(get_project_root)],
+):
+    """Retourne une texture associée au fichier source dans le dossier de ce modèle."""
+    if chargeur.obtenir(id) is None:
+        raise HTTPException(status_code=404, detail="modèle introuvable")
+
+    fichier = trouver_ressource_modele(id, nom, models_dir, rendus_dir, project_root)
+    if fichier is None:
+        raise HTTPException(status_code=404, detail="fichier associé indisponible")
     return FileResponse(fichier, filename=fichier.name)
 
 
@@ -609,6 +711,8 @@ def telecharger_modele(
     id: str,
     chargeur: Annotated[ChargeurFiches, Depends(get_chargeur_fiches)],
     models_dir: Annotated[Path, Depends(get_models_dir)],
+    rendus_dir: Annotated[Path, Depends(get_rendus_dir)],
+    project_root: Annotated[Path, Depends(get_project_root)],
 ):
     """Télécharge l'archive d'origine, ou le fichier du modèle s'il a été importé seul."""
     if chargeur.obtenir(id) is None:
@@ -620,7 +724,7 @@ def telecharger_modele(
         if archive is not None:
             return FileResponse(archive, filename=archive.name)
 
-    fichier = trouver_fichier_modele(id, models_dir)
+    fichier = trouver_fichier_modele(id, models_dir, rendus_dir, project_root)
     if fichier is None:
         raise HTTPException(status_code=404, detail="fichier 3D indisponible")
     return FileResponse(fichier, filename=fichier.name)

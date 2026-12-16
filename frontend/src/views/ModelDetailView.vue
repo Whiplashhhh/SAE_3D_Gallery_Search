@@ -2,7 +2,12 @@
 import { defineAsyncComponent, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import ModelRender from '../components/ModelRender.vue'
-import { getModel, getModelFile, type GalleryModelDetail } from '../services/galleryApi'
+import {
+  getModel,
+  getModelFile,
+  modelResourceBaseUrl,
+  type GalleryModelDetail,
+} from '../services/galleryApi'
 import './ModelDetailView.css'
 
 const ModelViewer = defineAsyncComponent(() => import('../components/ModelViewer.vue'))
@@ -97,7 +102,11 @@ watch(
           aria-labelledby="preview-title"
         >
           <h2 id="preview-title">Modèle 3D</h2>
-          <ModelViewer v-if="modelFile" :file="modelFile" />
+          <ModelViewer
+            v-if="modelFile"
+            :file="modelFile"
+            :resource-base-url="modelResourceBaseUrl(model.id)"
+          />
           <p v-else-if="previewError" class="detail-status detail-error" role="alert">
             {{ previewError }}
           </p>

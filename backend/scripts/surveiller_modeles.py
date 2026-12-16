@@ -21,8 +21,11 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 
-# Mêmes imports que les tests (pythonpath = src), pas de préfixe "src."
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+# Le script est exécuté depuis /app, tandis que les modules utilisent les deux
+# formes d'import (`rendu` et `src.recherche`).
+RACINE_BACKEND = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(RACINE_BACKEND))
+sys.path.insert(0, str(RACINE_BACKEND / "src"))
 
 from config import RACINE, obtenir_config
 from contrats import journaliser

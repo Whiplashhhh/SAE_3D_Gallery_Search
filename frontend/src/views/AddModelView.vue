@@ -22,7 +22,7 @@ const acceptedResourceFormats = [
   '.webp',
 ]
 const acceptedFormats = [...modelFormats, ...archiveFormats, ...acceptedResourceFormats]
-const previewFormats = ['.obj', '.gltf', '.glb', '.stl']
+const previewFormats = ['.obj', '.gltf', '.glb', '.stl', '.fbx']
 const selectedFiles = ref<File[]>([])
 const uploading = ref(false)
 const uploadProgress = ref<number | null>(null)
