@@ -1,7 +1,14 @@
+import asyncio
+
 import httpx
 import pytest
 
-from src.ollama.client import ClientOllama, OllamaErreur, ReponseVide
+from src.ollama.client import (
+    AsyncClientOllama,
+    ClientOllama,
+    OllamaErreur,
+    ReponseVide,
+)
 
 
 def test_embed_repond_avec_vecteur_valide():
@@ -199,3 +206,92 @@ def test_chat_envoie_num_ctx_quand_il_est_configure():
     assert "options" not in recus[1]
     avec._client.close()
     sans._client.close()
+
+
+def test_client_asynchrone_limite_les_requetes_simultanees():
+    class TransportLent(httpx.AsyncBaseTransport):
+        appels_actifs = 0
+        maximum_appels_actifs = 0
+
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            self.appels_actifs += 1
+            self.maximum_appels_actifs = max(
+                self.maximum_appels_actifs, self.appels_actifs
+            )
+            await asyncio.sleep(0.01)
+            self.appels_actifs -= 1
+            return httpx.Response(200, json={"message": {"content": "ok"}})
+
+    transport = TransportLent()
+    client = AsyncClientOllama(
+        "http://localhost:11434",
+        "embeddinggemma",
+        http_client=httpx.AsyncClient(transport=transport),
+        max_concurrence=2,
+    )
+
+    async def lancer_requetes():
+        async with client:
+            await asyncio.gather(
+                *(
+                    client.chat("llama3.1", [{"role": "user", "content": "bonjour"}])
+                    for _ in range(5)
+                )
+            )
+
+    asyncio.run(lancer_requetes())
+
+    assert transport.maximum_appels_actifs == 2
+
+
+def test_client_asynchrone_envoie_images_et_retourne_embeddings():
+    import base64
+    import json
+
+    requetes = []
+
+    class TransportTest(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            corps = json.loads(request.content.decode("utf-8"))
+            requetes.append((request.url.path, corps))
+            if request.url.path == "/api/chat":
+                return httpx.Response(
+                    200,
+                    json={
+                        "message": {"content": "réponse"},
+                        "prompt_eval_count": 8,
+                        "eval_count": 4,
+                    },
+                )
+            return httpx.Response(
+                200, json={"embeddings": [[0.1, 0.2]], "prompt_eval_count": 3}
+            )
+
+    client = AsyncClientOllama(
+        "http://localhost:11434",
+        "embeddinggemma",
+        http_client=httpx.AsyncClient(transport=TransportTest()),
+    )
+
+    async def appeler():
+        async with client:
+            texte, tokens_chat = await client.chat_avec_statistiques(
+                "qwen3-vl",
+                [{"role": "user", "content": "Décris."}],
+                schema={"type": "object"},
+                images=[b"png"],
+            )
+            vecteur, tokens_embedding = await client.embed_avec_statistiques("chaise")
+        return texte, tokens_chat, vecteur, tokens_embedding
+
+    texte, tokens_chat, vecteur, tokens_embedding = asyncio.run(appeler())
+
+    assert texte == "réponse"
+    assert tokens_chat.total == 12
+    assert vecteur == [0.1, 0.2]
+    assert tokens_embedding.total == 3
+    corps_chat = requetes[0][1]
+    assert requetes[0][0] == "/api/chat"
+    assert corps_chat["format"] == {"type": "object"}
+    assert corps_chat["messages"][-1]["images"] == [base64.b64encode(b"png").decode()]
+    assert requetes[1][0] == "/api/embed"

@@ -2,12 +2,18 @@
 Tests d'un passage de la surveillance continue (Lots A puis B), avec un faux
 rendu et une fausse indexation (sans Blender ni Ollama)
 """
+import asyncio
 import zipfile
 from pathlib import Path
 
 from contrats import lire_journal
 from rendu.orchestrateur import ErreurRendu
-from scripts.surveiller_modeles import Echecs, modeles_presents, passage
+from scripts.surveiller_modeles import (
+    Echecs,
+    modeles_presents,
+    passage,
+    passage_async,
+)
 from semantique import BilanIndexation
 
 
@@ -74,6 +80,31 @@ def test_les_echecs_du_lot_b_sont_ignores_au_passage_suivant(tmp_path):
     lancer(chaine, echecs, tmp_path / "modeles", tmp_path / "journal.jsonl")
 
     assert chaine.ignores == [set(), {manifeste}]
+
+
+def test_passage_asynchrone_attend_l_indexation(tmp_path):
+    modele = tmp_path / "chaise.obj"
+    modele.write_text("o chaise")
+    manifeste = tmp_path / "rendus" / "chaise" / "manifeste_rendu.json"
+    rendu_appels = []
+
+    async def indexer(*, ignorer):
+        await asyncio.sleep(0)
+        assert ignorer == set()
+        return BilanIndexation(indexes=[manifeste])
+
+    resultat = asyncio.run(
+        passage_async(
+            Echecs(),
+            tmp_path,
+            rendre=lambda chemin: rendu_appels.append(chemin),
+            indexer=indexer,
+            chemin_journal=tmp_path / "journal.jsonl",
+        )
+    )
+
+    assert rendu_appels == [modele]
+    assert resultat == Echecs()
 
 
 def test_une_archive_n_est_dezippee_qu_une_fois(tmp_path):

@@ -14,10 +14,10 @@ Usage (depuis la racine du dépôt) :
     python backend/scripts/surveiller_modeles.py
 """
 
+import asyncio
 import sys
-import time
 import traceback
-from collections.abc import Callable, Collection
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -29,10 +29,10 @@ sys.path.insert(0, str(RACINE_BACKEND / "src"))
 
 from config import RACINE, obtenir_config
 from contrats import journaliser
-from ollama.client import ClientOllama
+from ollama.client import AsyncClientOllama
 from rendu.FileHandler import FileHandler
 from rendu.orchestrateur import ErreurRendu, rendre_modele_depuis_config
-from semantique import BilanIndexation, indexer_rendus
+from semantique import BilanIndexation, indexer_rendus_async
 
 INTERVALLE_S = 10
 """Délai entre deux passages : négligeable devant le temps de traitement d'un modèle."""
@@ -99,13 +99,48 @@ def passage(
     return Echecs(frozenset(modeles_en_echec), echecs.manifestes | frozenset(bilan.echecs))
 
 
-def main() -> int:
+async def passage_async(
+    echecs: Echecs,
+    dossier_modeles: Path,
+    *,
+    rendre: Callable[[Path], object],
+    indexer: Callable[..., Awaitable[BilanIndexation]],
+    chemin_journal: Path,
+) -> Echecs:
+    """Rend les nouveaux modèles puis attend leur indexation asynchrone."""
+    modeles_en_echec = set(echecs.modeles)
+    for modele in modeles_presents(dossier_modeles):
+        if modele in modeles_en_echec:
+            continue
+        try:
+            rendre(modele)
+        except (ErreurRendu, ValueError, OSError) as erreur:
+            modeles_en_echec.add(modele)
+            journaliser(
+                chemin_journal,
+                "A",
+                "rendu_abandonne",
+                f"{modele.name} : {erreur}",
+                niveau="erreur",
+            )
+            print(f"ECHEC rendu {modele.name} : {erreur}", file=sys.stderr)
+
+    bilan = await indexer(ignorer=echecs.manifestes)
+    for chemin in bilan.indexes:
+        print(f"Fiche écrite : {chemin.parent.name}")
+    for chemin in bilan.echecs:
+        print(f"ECHEC fiche {chemin.parent.name} (voir {chemin_journal})", file=sys.stderr)
+
+    return Echecs(frozenset(modeles_en_echec), echecs.manifestes | frozenset(bilan.echecs))
+
+
+async def surveiller() -> None:
     config = obtenir_config()
     dossier_modeles = RACINE / config.dossier_modeles
     print(f"Surveillance de {dossier_modeles} toutes les {INTERVALLE_S} s "
           f"| Ollama : {config.ollama_base_url}")
 
-    with ClientOllama(
+    async with AsyncClientOllama(
         str(config.ollama_base_url),
         config.modele_embedding,
         timeout_s=config.ollama_timeout_s,
@@ -113,13 +148,13 @@ def main() -> int:
         num_ctx=config.ollama_num_ctx,
     ) as client:
 
-        def indexer(*, ignorer: Collection[Path]) -> BilanIndexation:
-            return indexer_rendus(client, config=config, ignorer=ignorer)
+        def indexer(*, ignorer: Collection[Path]) -> Awaitable[BilanIndexation]:
+            return indexer_rendus_async(client, config=config, ignorer=ignorer)
 
         echecs = Echecs()
         while True:
             try:
-                echecs = passage(
+                echecs = await passage_async(
                     echecs,
                     dossier_modeles,
                     rendre=rendre_modele_depuis_config,
@@ -129,7 +164,15 @@ def main() -> int:
             except Exception:  # noqa: BLE001
                 # Service sans fin : une erreur imprévue est affichée, la surveillance continue
                 traceback.print_exc()
-            time.sleep(INTERVALLE_S)
+            await asyncio.sleep(INTERVALLE_S)
+
+
+def main() -> int:
+    try:
+        asyncio.run(surveiller())
+    except KeyboardInterrupt:
+        return 0
+    return 0
 
 
 if __name__ == "__main__":

@@ -15,7 +15,12 @@ from pydantic import ValidationError
 
 from config import Config, obtenir_config
 from contrats import journaliser
-from ollama.client import ClientOllama, ReponseVide, StatistiquesTokens
+from ollama.client import (
+    AsyncClientOllama,
+    ClientOllama,
+    ReponseVide,
+    StatistiquesTokens,
+)
 from semantique.modeles import SortieVueVlm
 
 _PROMPTS = Path(__file__).parent / "prompts"
@@ -86,6 +91,54 @@ def decrire_vue(
             return sortie
         except (ValidationError, ReponseVide) as erreur:
             # Réponse vide ou hors format : on redemande
+            journaliser(
+                config.chemin_journal,
+                "B",
+                "sortie_vlm_invalide_relance",
+                f"{chemin_png.name} : réponse refusée, {motif_refus(erreur)} (tentative {tentative})",
+                niveau="avertissement",
+                id_modele=id_modele,
+            )
+
+    journaliser(
+        config.chemin_journal,
+        "B",
+        "description_vue_abandonnee",
+        f"{chemin_png.name} : aucune réponse valide après {config.ollama_tentatives} tentatives",
+        niveau="erreur",
+        id_modele=id_modele,
+    )
+    raise DescriptionImpossible(chemin_png.name)
+
+
+async def decrire_vue_async(
+    chemin_png: Path,
+    client: AsyncClientOllama,
+    *,
+    id_modele: str | None = None,
+    config: Config | None = None,
+    on_usage: Callable[[StatistiquesTokens], None] | None = None,
+) -> SortieVueVlm:
+    """Décrit une vue avec une requête Ollama non bloquante."""
+    config = config or obtenir_config()
+    chemin_png = Path(chemin_png)
+    messages = [
+        {"role": "system", "content": PROMPT_VUE},
+        {"role": "user", "content": "Décris cette vue."},
+    ]
+
+    for tentative in range(1, config.ollama_tentatives + 1):
+        try:
+            texte, statistiques = await client.chat_avec_statistiques(
+                config.modele_vlm,
+                messages,
+                schema=SortieVueVlm.model_json_schema(),
+                images=[chemin_png.read_bytes()],
+            )
+            if on_usage is not None:
+                on_usage(statistiques)
+            return SortieVueVlm.model_validate_json(texte)
+        except (ValidationError, ReponseVide) as erreur:
             journaliser(
                 config.chemin_journal,
                 "B",

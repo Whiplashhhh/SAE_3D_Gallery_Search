@@ -1,3 +1,3 @@
-from .client import ClientOllama, OllamaErreur, ReponseVide
+from .client import AsyncClientOllama, ClientOllama, OllamaErreur, ReponseVide
 
-__all__ = ["ClientOllama", "OllamaErreur", "ReponseVide"]
+__all__ = ["AsyncClientOllama", "ClientOllama", "OllamaErreur", "ReponseVide"]

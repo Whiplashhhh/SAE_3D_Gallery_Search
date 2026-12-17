@@ -13,6 +13,7 @@ produite est affichée, sans le vecteur.
 """
 
 import argparse
+import asyncio
 import hashlib
 import json
 import re
@@ -27,8 +28,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from config import obtenir_config
 from contrats import VERSION_CONTRATS, ManifesteRendu, Vue, charger_fiche
-from ollama.client import ClientOllama
-from semantique import indexer_modele
+from ollama.client import AsyncClientOllama
+from semantique import indexer_modele_async
 
 
 def nom_de_vue(chemin: Path, rang: int) -> str:
@@ -68,7 +69,7 @@ def preparer_manifeste(images: list[Path], racine: Path) -> ManifesteRendu:
     )
 
 
-def main() -> None:
+async def main() -> None:
     parseur = argparse.ArgumentParser(description=__doc__.split("\n\n")[1])
     parseur.add_argument("images", nargs="+", type=Path, help="vues PNG de l'objet")
     parseur.add_argument("--sortie", type=Path, help="dossier de travail (temporaire sinon)")
@@ -85,14 +86,16 @@ def main() -> None:
           f"LLM {config.modele_llm} | embedding {config.modele_embedding}")
     print(f"{len(manifeste.vues)} vue(s), id_modele {manifeste.id_modele}, dossier {racine}")
 
-    with ClientOllama(
+    async with AsyncClientOllama(
         str(config.ollama_base_url),
         config.modele_embedding,
         timeout_s=config.ollama_timeout_s,
         tentatives=config.ollama_tentatives,
         num_ctx=config.ollama_num_ctx,
     ) as client:
-        chemin = indexer_modele(manifeste, client, config=config, racine=racine)
+        chemin = await indexer_modele_async(
+            manifeste, client, config=config, racine=racine
+        )
 
     fiche = charger_fiche(chemin).model_dump(mode="json")
     fiche["embedding"]["vecteur"] = f"[{fiche['embedding']['dimension']} valeurs]"
@@ -101,4 +104,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())

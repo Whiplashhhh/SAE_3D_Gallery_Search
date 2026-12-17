@@ -11,9 +11,10 @@ indexer_rendus() fait de même pour tous les manifestes du dossier des rendus,
 en sautant les modèles qui ont déjà leur fiche
 """
 
+import asyncio
 import logging
 import time
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Awaitable, Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TypeVar
@@ -36,13 +37,23 @@ from contrats import (
 )
 from ollama.client import (
     AccumulateurTokens,
+    AsyncClientOllama,
     ClientOllama,
     OllamaErreur,
     StatistiquesTokens,
 )
-from semantique.fusion import FusionImpossible, fusionner_descriptions
-from semantique.vectorisation import DimensionEmbeddingInvalide, vectoriser
-from semantique.vue import DescriptionImpossible, decrire_vue
+from semantique.fusion import (
+    FusionImpossible,
+    fusionner_descriptions,
+    fusionner_descriptions_async,
+)
+from semantique.modeles import SortieVueVlm
+from semantique.vectorisation import (
+    DimensionEmbeddingInvalide,
+    vectoriser,
+    vectoriser_async,
+)
+from semantique.vue import DescriptionImpossible, decrire_vue, decrire_vue_async
 
 NB_MAX_COULEURS = 10
 """Limite de couleurs_dominantes dans FicheModele."""
@@ -98,6 +109,53 @@ def _executer_etape(
     debut = time.perf_counter()
     try:
         resultat = action(compteurs.ajouter)
+    except Exception as erreur:
+        if models_dir is not None:
+            try:
+                mettre_a_jour_etape(
+                    models_dir,
+                    id_modele,
+                    id_etape,
+                    "echec",
+                    duree_ms=_ms_depuis(debut),
+                    tokens=compteurs.resultat(),
+                )
+            except Exception as erreur_suivi:
+                logger.exception(
+                    "Impossible de sauvegarder l'échec de l'étape %s", id_etape
+                )
+                raise erreur_suivi from erreur
+        raise
+
+    duree_ms = _ms_depuis(debut)
+    if models_dir is not None:
+        mettre_a_jour_etape(
+            models_dir,
+            id_modele,
+            id_etape,
+            "terminee",
+            duree_ms=duree_ms,
+            tokens=compteurs.resultat(),
+        )
+    return resultat, duree_ms
+
+
+async def _executer_etape_async(
+    action: Callable[
+        [Callable[[StatistiquesTokens], None]], Awaitable[_ResultatEtape]
+    ],
+    *,
+    models_dir: Path | None,
+    id_modele: str,
+    id_etape: str,
+) -> tuple[_ResultatEtape, int]:
+    if models_dir is not None:
+        mettre_a_jour_etape(models_dir, id_modele, id_etape, "en_cours")
+
+    compteurs = AccumulateurTokens()
+    debut = time.perf_counter()
+    try:
+        resultat = await action(compteurs.ajouter)
     except Exception as erreur:
         if models_dir is not None:
             try:
@@ -232,6 +290,111 @@ def indexer_modele(
     return ecrire_json(fiche, chemin_fiche(id_modele, config, racine))
 
 
+async def indexer_modele_async(
+    manifeste: ManifesteRendu,
+    client: AsyncClientOllama,
+    *,
+    config: Config | None = None,
+    racine: Path = RACINE,
+) -> Path:
+    """Indexe un modèle en lançant les requêtes Ollama de façon asynchrone."""
+    config = config or obtenir_config()
+    id_modele = manifeste.id_modele
+    fichier_source = racine / manifeste.fichier_source
+    models_dir = dossier_modeles_depuis_chemin(fichier_source)
+
+    try:
+        async def decrire_vues(
+            on_usage: Callable[[StatistiquesTokens], None],
+        ) -> list[SortieVueVlm]:
+            resultats = await asyncio.gather(
+                *(
+                    decrire_vue_async(
+                        racine / vue.chemin,
+                        client,
+                        id_modele=id_modele,
+                        config=config,
+                        on_usage=on_usage,
+                    )
+                    for vue in manifeste.vues
+                ),
+                return_exceptions=True,
+            )
+            descriptions: list[SortieVueVlm] = []
+            for resultat in resultats:
+                if isinstance(resultat, BaseException):
+                    raise resultat
+                descriptions.append(resultat)
+            return descriptions
+
+        descriptions, duree_vlm = await _executer_etape_async(
+            decrire_vues,
+            models_dir=models_dir,
+            id_modele=id_modele,
+            id_etape="lot-b-vlm",
+        )
+        fusion, duree_llm = await _executer_etape_async(
+            lambda on_usage: fusionner_descriptions_async(
+                descriptions,
+                client,
+                id_modele=id_modele,
+                config=config,
+                on_usage=on_usage,
+            ),
+            models_dir=models_dir,
+            id_modele=id_modele,
+            id_etape="lot-b-llm",
+        )
+        vecteur, duree_embedding = await _executer_etape_async(
+            lambda on_usage: vectoriser_async(
+                fusion.description,
+                client,
+                config=config,
+                on_usage=on_usage,
+            ),
+            models_dir=models_dir,
+            id_modele=id_modele,
+            id_etape="lot-b-embedding",
+        )
+    except ERREURS_INDEXATION as erreur:
+        journaliser(
+            config.chemin_journal,
+            "B",
+            "indexation_abandonnee",
+            f"{type(erreur).__name__} : {erreur}",
+            niveau="erreur",
+            id_modele=id_modele,
+        )
+        raise
+
+    toutes_les_couleurs: list[str] = []
+    for description in descriptions:
+        toutes_les_couleurs.extend(description.couleurs)
+
+    fiche = FicheModele(
+        version=VERSION_CONTRATS,
+        id_modele=id_modele,
+        titre=fusion.titre,
+        description=fusion.description,
+        categorie=fusion.categorie,
+        mots_cles=_sans_doublon(fusion.mots_cles),
+        couleurs_dominantes=_sans_doublon(toutes_les_couleurs)[:NB_MAX_COULEURS],
+        etat=fusion.etat,
+        par_vue=[
+            DescriptionVue(nom=vue.nom, description=description.description)
+            for vue, description in zip(manifeste.vues, descriptions, strict=True)
+        ],
+        divergences_entre_vues=fusion.divergences_entre_vues,
+        embedding=Embedding(
+            modele=config.modele_embedding,
+            dimension=len(vecteur),
+            vecteur=vecteur,
+        ),
+        duree_ms=DureeMs(vlm=duree_vlm, llm=duree_llm, embedding=duree_embedding),
+    )
+    return ecrire_json(fiche, chemin_fiche(id_modele, config, racine))
+
+
 def indexer_rendus(
     client: ClientOllama,
     *,
@@ -274,6 +437,51 @@ def indexer_rendus(
             indexer_modele(manifeste, client, config=config, racine=racine)
         except ERREURS_INDEXATION:
             # Déjà journalisé par indexer_modele()
+            bilan.echecs.append(chemin_manifeste)
+            continue
+        bilan.indexes.append(chemin_manifeste)
+
+    return bilan
+
+
+async def indexer_rendus_async(
+    client: AsyncClientOllama,
+    *,
+    config: Config | None = None,
+    racine: Path = RACINE,
+    ignorer: Collection[Path] = (),
+) -> BilanIndexation:
+    """Indexe les manifestes en utilisant les appels Ollama asynchrones."""
+    config = config or obtenir_config()
+    bilan = BilanIndexation()
+
+    for chemin_manifeste in sorted(
+        (racine / config.dossier_rendus).glob(f"*/{NOM_MANIFESTE}")
+    ):
+        if chemin_manifeste in ignorer:
+            continue
+        try:
+            manifeste = charger_manifeste(chemin_manifeste)
+        except (ContratInvalide, OSError) as erreur:
+            journaliser(
+                config.chemin_journal,
+                "B",
+                "manifeste_invalide",
+                f"{chemin_manifeste} : {type(erreur).__name__} : {erreur}",
+                niveau="erreur",
+            )
+            bilan.echecs.append(chemin_manifeste)
+            continue
+
+        if deja_traite(chemin_fiche(manifeste.id_modele, config, racine)):
+            bilan.sautes.append(chemin_manifeste)
+            continue
+
+        try:
+            await indexer_modele_async(
+                manifeste, client, config=config, racine=racine
+            )
+        except ERREURS_INDEXATION:
             bilan.echecs.append(chemin_manifeste)
             continue
         bilan.indexes.append(chemin_manifeste)

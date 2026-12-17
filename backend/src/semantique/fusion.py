@@ -16,7 +16,12 @@ from pydantic import ValidationError
 
 from config import Config, obtenir_config
 from contrats import journaliser
-from ollama.client import ClientOllama, ReponseVide, StatistiquesTokens
+from ollama.client import (
+    AsyncClientOllama,
+    ClientOllama,
+    ReponseVide,
+    StatistiquesTokens,
+)
 from semantique.modeles import SortieFusionLlm, SortieVueVlm
 from semantique.vue import motif_refus
 
@@ -78,6 +83,58 @@ def fusionner_descriptions(
             return SortieFusionLlm.model_validate_json(texte)
         except (ValidationError, ReponseVide) as erreur:
             # Réponse vide ou hors format : on redemande
+            journaliser(
+                config.chemin_journal,
+                "B",
+                "sortie_llm_invalide_relance",
+                f"fusion de {len(descriptions)} vues : réponse refusée, "
+                f"{motif_refus(erreur)} (tentative {tentative})",
+                niveau="avertissement",
+                id_modele=id_modele,
+            )
+
+    journaliser(
+        config.chemin_journal,
+        "B",
+        "fusion_abandonnee",
+        f"fusion de {len(descriptions)} vues : aucune réponse valide "
+        f"après {config.ollama_tentatives} tentatives",
+        niveau="erreur",
+        id_modele=id_modele,
+    )
+    raise FusionImpossible(f"{len(descriptions)} vues")
+
+
+async def fusionner_descriptions_async(
+    descriptions: Sequence[SortieVueVlm],
+    client: AsyncClientOllama,
+    *,
+    id_modele: str | None = None,
+    config: Config | None = None,
+    on_usage: Callable[[StatistiquesTokens], None] | None = None,
+) -> SortieFusionLlm:
+    """Fusionne les descriptions via une requête Ollama non bloquante."""
+    if not descriptions:
+        raise ValueError("Aucune description de vue à fusionner.")
+
+    config = config or obtenir_config()
+    vues = [description.model_dump() for description in descriptions]
+    messages = [
+        {"role": "system", "content": PROMPT_FUSION},
+        {"role": "user", "content": json.dumps(vues, ensure_ascii=False, indent=2)},
+    ]
+
+    for tentative in range(1, config.ollama_tentatives + 1):
+        try:
+            texte, statistiques = await client.chat_avec_statistiques(
+                config.modele_llm,
+                messages,
+                schema=SortieFusionLlm.model_json_schema(),
+            )
+            if on_usage is not None:
+                on_usage(statistiques)
+            return SortieFusionLlm.model_validate_json(texte)
+        except (ValidationError, ReponseVide) as erreur:
             journaliser(
                 config.chemin_journal,
                 "B",

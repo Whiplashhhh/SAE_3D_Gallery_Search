@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 from collections.abc import Sequence
@@ -231,6 +232,159 @@ class ClientOllama:
             reponse = self._client.get(
                 f"{self.base_url}/api/tags", timeout=self.timeout_s
             )
+            return reponse.is_success
+        except httpx.HTTPError:
+            return False
+
+
+class AsyncClientOllama:
+    """Client asynchrone pour l'indexation, avec concurrence réseau limitée."""
+
+    def __init__(
+        self,
+        base_url: str,
+        modele_embedding: str,
+        timeout_s: float = 10,
+        tentatives: int = 3,
+        http_client: httpx.AsyncClient | None = None,
+        num_ctx: int | None = None,
+        max_concurrence: int = 2,
+    ):
+        if max_concurrence < 1:
+            raise ValueError("max_concurrence doit être supérieur ou égal à 1.")
+        self.base_url = base_url.rstrip("/")
+        self.modele_embedding = modele_embedding
+        self.timeout_s = float(timeout_s)
+        self.tentatives = max(1, int(tentatives))
+        self.num_ctx = num_ctx
+        self._client = http_client or httpx.AsyncClient()
+        self._limiteur = asyncio.Semaphore(max_concurrence)
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, exc_type, exc_value, traceback) -> bool:
+        await self._client.aclose()
+        return False
+
+    async def _requete_json(
+        self, methode: str, chemin: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        dernier_erreur: Exception | None = None
+        for essai in range(1, self.tentatives + 1):
+            try:
+                async with self._limiteur:
+                    reponse = await self._client.request(
+                        methode,
+                        f"{self.base_url}{chemin}",
+                        json=payload,
+                        timeout=self.timeout_s,
+                    )
+                reponse.raise_for_status()
+                return reponse.json()
+            except (httpx.HTTPError, ValueError, json.JSONDecodeError) as erreur:
+                dernier_erreur = erreur
+                if essai == self.tentatives:
+                    break
+        raise OllamaErreur(
+            f"Échec de la requête Ollama {methode} {chemin} après {self.tentatives} tentative(s)."
+        ) from dernier_erreur
+
+    async def embed(self, textes: str | Sequence[str]) -> list[float] | list[list[float]]:
+        vecteur, _ = await self.embed_avec_statistiques(textes)
+        return vecteur
+
+    async def embed_avec_statistiques(
+        self, textes: str | Sequence[str]
+    ) -> tuple[list[float] | list[list[float]], StatistiquesTokens]:
+        if isinstance(textes, str):
+            donnees = [textes]
+            mode_unique = True
+        else:
+            donnees = list(textes)
+            mode_unique = False
+
+        payload = {
+            "model": self.modele_embedding,
+            "input": donnees if not mode_unique else donnees[0],
+        }
+        reponse = await self._requete_json("POST", "/api/embed", payload)
+        embeddings = reponse.get("embeddings")
+        if not isinstance(embeddings, list) or not embeddings:
+            raise OllamaErreur(
+                "Réponse Ollama /api/embed invalide : embeddings absent."
+            )
+        statistiques = StatistiquesTokens(_compteur(reponse, "prompt_eval_count"), 0)
+
+        if mode_unique:
+            vecteur = embeddings[0]
+            if not isinstance(vecteur, list) or not vecteur:
+                raise OllamaErreur("Réponse Ollama /api/embed invalide : vecteur vide.")
+            return [float(valeur) for valeur in vecteur], statistiques
+
+        resultat: list[list[float]] = []
+        for vecteur in embeddings:
+            if not isinstance(vecteur, list) or not vecteur:
+                raise OllamaErreur(
+                    "Réponse Ollama /api/embed invalide : un vecteur est vide."
+                )
+            resultat.append([float(valeur) for valeur in vecteur])
+        return resultat, statistiques
+
+    async def chat(
+        self,
+        modele: str,
+        messages: Sequence[dict[str, Any]],
+        schema: Any | None = None,
+        images: Sequence[bytes] | None = None,
+    ) -> str:
+        texte, _ = await self.chat_avec_statistiques(modele, messages, schema, images)
+        return texte
+
+    async def chat_avec_statistiques(
+        self,
+        modele: str,
+        messages: Sequence[dict[str, Any]],
+        schema: Any | None = None,
+        images: Sequence[bytes] | None = None,
+    ) -> tuple[str, StatistiquesTokens]:
+        messages = [dict(message) for message in messages]
+        if images:
+            messages[-1]["images"] = [
+                base64.b64encode(image).decode("ascii") for image in images
+            ]
+        payload: dict[str, Any] = {
+            "model": modele,
+            "messages": messages,
+            "stream": False,
+        }
+        if self.num_ctx is not None:
+            payload["options"] = {"num_ctx": self.num_ctx}
+        if schema is not None:
+            if hasattr(schema, "model_json_schema"):
+                payload["format"] = schema.model_json_schema()
+            else:
+                payload["format"] = schema
+        reponse = await self._requete_json("POST", "/api/chat", payload)
+        message = reponse.get("message")
+        texte = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(texte, str) or not texte.strip():
+            raise ReponseVide(
+                f"Réponse Ollama /api/chat invalide : texte absent "
+                f"(done_reason={reponse.get('done_reason')})."
+            )
+        statistiques = StatistiquesTokens(
+            _compteur(reponse, "prompt_eval_count"),
+            _compteur(reponse, "eval_count"),
+        )
+        return texte, statistiques
+
+    async def est_joignable(self) -> bool:
+        try:
+            async with self._limiteur:
+                reponse = await self._client.get(
+                    f"{self.base_url}/api/tags", timeout=self.timeout_s
+                )
             return reponse.is_success
         except httpx.HTTPError:
             return False

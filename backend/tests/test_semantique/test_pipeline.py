@@ -4,6 +4,7 @@
 Fichier de tests liés à indexer_modele(), avec un faux client (sans Ollama)
 et des images factices
 """
+import asyncio
 import json
 from datetime import UTC, datetime
 
@@ -11,7 +12,13 @@ import pytest
 
 from config import Config
 from contrats import ManifesteRendu, Vue, charger_fiche, lire_journal
-from semantique import DescriptionImpossible, DimensionEmbeddingInvalide, indexer_modele
+from ollama.client import StatistiquesTokens
+from semantique import (
+    DescriptionImpossible,
+    DimensionEmbeddingInvalide,
+    indexer_modele,
+    indexer_modele_async,
+)
 
 SHA256 = "ab" * 32
 ID_MODELE = SHA256[:16]
@@ -165,3 +172,37 @@ def test_mauvaise_dimension_sans_fiche(config, manifeste, tmp_path):
     assert not chemin_fiche(config, tmp_path).exists()
     evenements = [e.evenement for e in lire_journal(config.chemin_journal)]
     assert "indexation_abandonnee" in evenements
+
+
+def test_indexation_asynchrone_lance_les_vues_en_parallele(
+    config, manifeste, tmp_path
+):
+    class FauxClientAsynchrone:
+        appels_vlm_actifs = 0
+        maximum_appels_vlm_actifs = 0
+
+        async def chat_avec_statistiques(
+            self, modele, messages, schema=None, images=None
+        ):
+            if images:
+                self.appels_vlm_actifs += 1
+                self.maximum_appels_vlm_actifs = max(
+                    self.maximum_appels_vlm_actifs, self.appels_vlm_actifs
+                )
+                await asyncio.sleep(0.01)
+                self.appels_vlm_actifs -= 1
+                texte = sortie_vue("Chaise rouge.", ["rouge"])
+            else:
+                texte = FUSION
+            return texte, StatistiquesTokens(2, 1)
+
+        async def embed_avec_statistiques(self, texte):
+            return [0.1] * DIMENSION, StatistiquesTokens(3, 0)
+
+    client = FauxClientAsynchrone()
+    chemin = asyncio.run(
+        indexer_modele_async(manifeste, client, config=config, racine=tmp_path)
+    )
+
+    assert chemin == chemin_fiche(config, tmp_path)
+    assert client.maximum_appels_vlm_actifs == 2
