@@ -11,6 +11,7 @@ from config import Config
 from contrats import lire_journal
 from ollama.client import ReponseVide
 from semantique import DescriptionImpossible, decrire_vue
+from semantique.vue import PROMPT_VUE, PROMPT_VUE_COULEURS_ARTIFICIELLES
 
 VALIDE = json.dumps({
     "description": "Assise rouge vue de face.",
@@ -29,7 +30,9 @@ class FauxClient:
         self.appels = []
 
     def chat(self, modele, messages, schema=None, images=None):
-        self.appels.append({"modele": modele, "schema": schema, "images": images})
+        self.appels.append(
+            {"modele": modele, "messages": messages, "schema": schema, "images": images}
+        )
         reponse = self.reponses.pop(0)
         if isinstance(reponse, Exception):
             raise reponse
@@ -91,3 +94,22 @@ def test_reponse_vide_puis_valide(config, png):
     journal = lire_journal(config.chemin_journal)
     assert [e.evenement for e in journal] == ["sortie_vlm_invalide_relance"]
     assert "vide" in journal[0].message
+
+
+def test_couleurs_d_origine_gardees(config, png):
+    client = FauxClient(VALIDE)
+    sortie = decrire_vue(png, client, config=config)
+    assert sortie.couleurs == ["rouge"]
+    assert client.appels[0]["messages"][0]["content"] == PROMPT_VUE
+
+
+def test_couleurs_artificielles_signalees_au_vlm_et_ignorees(config, png):
+    client = FauxClient(VALIDE)
+    sortie = decrire_vue(png, client, couleurs_artificielles=True, config=config)
+    # Le VLM est prévenu que les couleurs viennent de la palette du rendu
+    prompt_systeme = client.appels[0]["messages"][0]["content"]
+    assert prompt_systeme.startswith(PROMPT_VUE)
+    assert PROMPT_VUE_COULEURS_ARTIFICIELLES in prompt_systeme
+    # Même s'il en cite une, elle n'est pas gardée
+    assert sortie.couleurs == []
+    assert sortie.description == "Assise rouge vue de face."

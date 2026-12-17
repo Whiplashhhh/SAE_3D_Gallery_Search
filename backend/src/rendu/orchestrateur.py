@@ -36,6 +36,7 @@ SCRIPT_BLENDER: Path = Path(__file__).resolve().with_name("script_blender.py")
 NOM_MANIFESTE = "manifeste_rendu.json"
 NOM_VIGNETTE = "vignette.png"
 PREFIXE_MOTEUR = "RENDU_MOTEUR="
+PREFIXE_COULEURS = "RENDU_COULEURS_ARTIFICIELLES="
 NB_VUES_PAR_DEFAUT = 2
 
 
@@ -90,14 +91,28 @@ def construire_commande(
     ]
 
 
+def _lire_ligne(sortie_blender: str, prefixe: str, quoi: str) -> str:
+    """Valeur de la ligne <prefixe>... affichée par le script Blender."""
+    for ligne in sortie_blender.splitlines():
+        if ligne.startswith(prefixe):
+            return ligne[len(prefixe) :].strip()
+    raise ErreurRendu(
+        f"le script Blender n'a pas indiqué {quoi} ({prefixe.rstrip('=')} absent)"
+    )
+
+
 def lire_moteur(sortie_blender: str) -> str:
     """Retrouve la ligne RENDU_MOTEUR=... affichée par le script Blender."""
-    for ligne in sortie_blender.splitlines():
-        if ligne.startswith(PREFIXE_MOTEUR):
-            return ligne[len(PREFIXE_MOTEUR) :].strip()
-    raise ErreurRendu(
-        "le script Blender n'a pas indiqué sa version (RENDU_MOTEUR absent)"
-    )
+    return _lire_ligne(sortie_blender, PREFIXE_MOTEUR, "sa version")
+
+
+def lire_couleurs_artificielles(sortie_blender: str) -> bool:
+    """Vrai si le script Blender a coloré les pièces avec sa palette
+    (ligne RENDU_COULEURS_ARTIFICIELLES=oui|non)."""
+    valeur = _lire_ligne(sortie_blender, PREFIXE_COULEURS, "l'origine des couleurs")
+    if valeur not in ("oui", "non"):
+        raise ErreurRendu(f"{PREFIXE_COULEURS} inattendu : {valeur!r}")
+    return valeur == "oui"
 
 
 def _charger_existant(chemin_manifeste: Path) -> ManifesteRendu | None:
@@ -149,6 +164,9 @@ def rendre_modele(
         manquantes = [VUES_DIAGONALES_2[0]]  # le script exige au moins une vue
 
     moteur = existant.moteur if existant is not None else None
+    couleurs_artificielles = (
+        existant.couleurs_artificielles if existant is not None else False
+    )
     if manquantes:
         commande = construire_commande(
             blender_bin,
@@ -170,6 +188,7 @@ def rendre_modele(
                 f"{(resultat.stderr or resultat.stdout)[-2000:]}"
             )
         moteur = lire_moteur(resultat.stdout)
+        couleurs_artificielles = lire_couleurs_artificielles(resultat.stdout)
 
     absents = [
         chemin
@@ -201,6 +220,7 @@ def rendre_modele(
             for vue in vues_voulues
         ],
         vignette=chemin_relatif(chemin_vignette, racine),
+        couleurs_artificielles=couleurs_artificielles,
     )
     ecrire_json(manifeste, chemin_manifeste)
     return manifeste

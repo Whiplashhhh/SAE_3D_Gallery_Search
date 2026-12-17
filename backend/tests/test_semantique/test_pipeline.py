@@ -120,6 +120,21 @@ def test_fiche_ecrite_et_valide(config, manifeste, tmp_path):
     assert client.textes_embed == [fiche.description]
 
 
+def test_modele_sans_couleur_d_origine_n_a_pas_de_couleurs_dominantes(
+    config, manifeste, tmp_path
+):
+    sans_couleur = manifeste.model_copy(update={"couleurs_artificielles": True})
+    client = FauxClient(
+        sortie_vue("Chaise vue de l'avant.", ["rouge", "bleu"]),
+        sortie_vue("Chaise vue de l'arrière.", ["vert"]),
+        FUSION,
+    )
+
+    fiche = charger_fiche(indexer_modele(sans_couleur, client, config=config, racine=tmp_path))
+
+    assert fiche.couleurs_dominantes == []
+
+
 def test_echec_sur_une_vue_sans_fiche(config, manifeste, tmp_path):
     invalide = json.dumps({"description": "Réponse incomplète."})
     client = FauxClient(sortie_vue("Chaise rouge.", ["rouge"]), invalide, invalide)

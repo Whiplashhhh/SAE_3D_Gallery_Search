@@ -10,7 +10,8 @@ Si le modèle a des textures (intégrées ou retrouvées dans son dossier), elle
 sont rendues telles quelles ; sinon chaque pièce reçoit une couleur de la palette.
 
 Écrit <dossier_sortie>/<nom_vue>.png pour chaque vue demandée (et vignette.png
-si --vignette > 0), puis affiche la ligne RENDU_MOTEUR=... lue par l'orchestrateur.
+si --vignette > 0), puis affiche les lignes RENDU_MOTEUR=... et
+RENDU_COULEURS_ARTIFICIELLES=oui|non lues par l'orchestrateur.
 """
 
 import os
@@ -25,6 +26,7 @@ from rendu.vues import VUES_DIAGONALES_2
 
 NOM_VIGNETTE = "vignette.png"
 PREFIXE_MOTEUR = "RENDU_MOTEUR="
+PREFIXE_COULEURS = "RENDU_COULEURS_ARTIFICIELLES="
 
 
 def main(argv: list[str]) -> None:
@@ -39,7 +41,8 @@ def main(argv: list[str]) -> None:
     scene_blender.relier_textures(arguments.chemin_modele, maillages)
 
     # Un modèle texturé garde ses matériaux d'origine ; sinon une couleur vive par pièce
-    if scene_blender.a_des_textures(maillages):
+    couleurs_artificielles = not scene_blender.a_des_textures(maillages)
+    if not couleurs_artificielles:
         print("Textures d'origine conservées")
     else:
         maillages = scene_blender.separer_pieces(importes)
@@ -59,6 +62,7 @@ def main(argv: list[str]) -> None:
         scene_blender.rendre_vue(cam, VUES_DIAGONALES_2[0], chemin_vignette)
 
     print(f"{PREFIXE_MOTEUR}{scene_blender.version_moteur()}")
+    print(f"{PREFIXE_COULEURS}{'oui' if couleurs_artificielles else 'non'}")
     print("Rendu normalisé terminé !")
 
 

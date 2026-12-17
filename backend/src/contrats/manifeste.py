@@ -38,6 +38,10 @@ class ManifesteRendu(BaseModel):
     nombre_vues: int = Field(ge=1) # au moins un élément
     vues: list[Vue] = Field(min_length=1) # il faut au moins une vue
     vignette: CheminRelatif  # chemin relatif pour l'affichage dans la bibliothèque
+    # Vrai si le modèle n'avait pas de texture : les couleurs vives des vues viennent
+    # de la palette du rendu (pour distinguer les pièces), pas du modèle.
+    # Faux par défaut pour relire les manifestes écrits avant ce champ.
+    couleurs_artificielles: bool = False
 
 
     # Règles portant sur plusieurs champs a la fois

@@ -11,6 +11,7 @@ from config import Config
 from contrats import lire_journal
 from ollama.client import ReponseVide
 from semantique import FusionImpossible, SortieVueVlm, fusionner_descriptions
+from semantique.fusion import PROMPT_FUSION, PROMPT_FUSION_COULEURS_ARTIFICIELLES
 
 VALIDE = json.dumps({
     "titre": "Chaise de bureau rouge",
@@ -120,3 +121,19 @@ def test_reponse_vide_puis_valide(config, descriptions):
     journal = lire_journal(config.chemin_journal)
     assert [e.evenement for e in journal] == ["sortie_llm_invalide_relance"]
     assert "vide" in journal[0].message
+
+
+def test_prompt_sans_couleurs_artificielles(config, descriptions):
+    client = FauxClient(VALIDE)
+    fusionner_descriptions(descriptions, client, config=config)
+    assert client.appels[0]["messages"][0]["content"] == PROMPT_FUSION
+
+
+def test_couleurs_artificielles_signalees_au_llm(config, descriptions):
+    client = FauxClient(VALIDE)
+    fusionner_descriptions(
+        descriptions, client, couleurs_artificielles=True, config=config
+    )
+    prompt_systeme = client.appels[0]["messages"][0]["content"]
+    assert prompt_systeme.startswith(PROMPT_FUSION)
+    assert PROMPT_FUSION_COULEURS_ARTIFICIELLES in prompt_systeme

@@ -18,6 +18,7 @@ from rendu.orchestrateur import (
     calculer_sha256,
     chemin_relatif,
     construire_commande,
+    lire_couleurs_artificielles,
     lire_moteur,
     lister_modeles,
     rendre_modele,
@@ -28,10 +29,13 @@ from rendu.vues import VUES_DIAGONALES_2, VUES_DIAGONALES_4
 class FauxBlender:
     """Remplace subprocess.run : écrit les PNG demandés comme le ferait script_blender.py."""
 
-    def __init__(self, code_retour: int = 0, oublier: str | None = None):
+    def __init__(
+        self, code_retour: int = 0, oublier: str | None = None, couleurs: str = "non"
+    ):
         self.appels: list[list[str]] = []
         self.code_retour = code_retour
         self.oublier = oublier  # nom d'une vue à ne pas écrire
+        self.couleurs = couleurs  # valeur de RENDU_COULEURS_ARTIFICIELLES
 
     def __call__(self, commande, **_options):
         self.appels.append(commande)
@@ -49,7 +53,13 @@ class FauxBlender:
                 (dossier / "vignette.png").write_bytes(b"png")
 
         return subprocess.CompletedProcess(
-            commande, self.code_retour, stdout="...\nRENDU_MOTEUR=blender-5.2.0\n", stderr="boom"
+            commande,
+            self.code_retour,
+            stdout=(
+                "...\nRENDU_MOTEUR=blender-5.2.0\n"
+                f"RENDU_COULEURS_ARTIFICIELLES={self.couleurs}\n"
+            ),
+            stderr="boom",
         )
 
     def vues_demandees(self, appel: int) -> list[str]:
@@ -122,6 +132,22 @@ def test_lire_moteur_absent():
         lire_moteur("Blender quit")
 
 
+@pytest.mark.parametrize(("valeur", "attendu"), [("oui", True), ("non", False)])
+def test_lire_couleurs_artificielles(valeur, attendu):
+    sortie = f"RENDU_MOTEUR=blender-5.2.0\nRENDU_COULEURS_ARTIFICIELLES={valeur}\n"
+    assert lire_couleurs_artificielles(sortie) is attendu
+
+
+def test_lire_couleurs_artificielles_absent():
+    with pytest.raises(ErreurRendu, match="RENDU_COULEURS_ARTIFICIELLES"):
+        lire_couleurs_artificielles("RENDU_MOTEUR=blender-5.2.0")
+
+
+def test_lire_couleurs_artificielles_valeur_inattendue():
+    with pytest.raises(ErreurRendu, match="inattendu"):
+        lire_couleurs_artificielles("RENDU_COULEURS_ARTIFICIELLES=peut-etre")
+
+
 # rendre_modele
 
 def test_rendu_deux_vues_ecrit_un_manifeste_valide(tmp_path, modele):
@@ -139,6 +165,30 @@ def test_rendu_deux_vues_ecrit_un_manifeste_valide(tmp_path, modele):
 
     sur_disque = charger_manifeste(tmp_path / "donnees" / "rendus" / manifeste.id_modele / NOM_MANIFESTE)
     assert sur_disque == manifeste
+
+
+def test_modele_texture_garde_ses_couleurs(tmp_path, modele):
+    manifeste = _rendre(modele, 2, FauxBlender(couleurs="non"), tmp_path)
+
+    assert manifeste.couleurs_artificielles is False
+
+
+def test_modele_sans_texture_a_des_couleurs_artificielles(tmp_path, modele):
+    manifeste = _rendre(modele, 2, FauxBlender(couleurs="oui"), tmp_path)
+
+    assert manifeste.couleurs_artificielles is True
+    sur_disque = charger_manifeste(
+        tmp_path / "donnees" / "rendus" / manifeste.id_modele / NOM_MANIFESTE
+    )
+    assert sur_disque.couleurs_artificielles is True
+
+
+def test_manifeste_refait_sans_blender_garde_les_couleurs_artificielles(tmp_path, modele):
+    # 2 -> 4 vues : le manifeste est réécrit, l'origine des couleurs ne doit pas se perdre
+    _rendre(modele, 2, FauxBlender(couleurs="oui"), tmp_path)
+    quatre = _rendre(modele, 4, FauxBlender(couleurs="oui"), tmp_path)
+
+    assert quatre.couleurs_artificielles is True
 
 
 def test_rendu_par_defaut_en_deux_vues(tmp_path, modele):

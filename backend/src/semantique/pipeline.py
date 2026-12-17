@@ -155,6 +155,7 @@ def indexer_modele(
                     racine / vue.chemin,
                     client,
                     id_modele=id_modele,
+                    couleurs_artificielles=manifeste.couleurs_artificielles,
                     config=config,
                     on_usage=on_usage,
                 )
@@ -170,6 +171,7 @@ def indexer_modele(
                 descriptions,
                 client,
                 id_modele=id_modele,
+                couleurs_artificielles=manifeste.couleurs_artificielles,
                 config=config,
                 on_usage=on_usage,
             ),

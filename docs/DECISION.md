@@ -267,3 +267,14 @@ Pour chacune : **ce qu'on a choisi** et **pourquoi**.
   hors sujet 0,15 à 0,30 : 0,30 les sépare, et un pourcentage de 40 % laissait croire à une
   mauvaise correspondance. Les préfixes amélioraient l'écart entre bons et mauvais résultats, mais
   demandaient de modifier les Lots B et C et de revectoriser les fiches : écartés pour l'instant.
+
+### D37. Les couleurs de la palette ne sont pas décrites comme celles du modèle
+- **Choix** : le script Blender indique s'il a coloré les pièces avec sa palette
+  (`RENDU_COULEURS_ARTIFICIELLES=oui|non`), l'orchestrateur l'écrit dans le champ
+  `couleurs_artificielles` du manifeste. Si c'est le cas, les prompts du VLM et du LLM reçoivent
+  un complément qui précise que ces couleurs servent seulement à distinguer les pièces, et les
+  couleurs renvoyées par le VLM sont vidées : la fiche n'a alors aucune couleur dominante.
+- **Pourquoi** : sans cette information, le VLM décrivait un modèle gris comme « rouge et bleu ».
+  Une consigne générale dans le prompt ne suffisait pas : elle aurait aussi fait ignorer les vraies
+  couleurs des modèles texturés. Le champ vaut `false` par défaut, pour relire les manifestes
+  écrits avant lui ; ces modèles doivent être rendus à nouveau pour en profiter.
