@@ -320,7 +320,7 @@ h2 {
 
 .importation-card {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 18px;
   padding: 17px 20px;
@@ -329,6 +329,14 @@ h2 {
   color: #30374a;
   background: #fff;
   box-shadow: 0 4px 16px #18204408;
+}
+
+.importation-card-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 18px;
+  color: inherit;
 }
 
 .importation-card:hover {
@@ -371,6 +379,23 @@ h2 {
   font-size: 0.82rem;
   font-weight: 700;
   white-space: nowrap;
+}
+
+.importation-delete {
+  padding: 8px 11px;
+  border: 1px solid #e3b9bd;
+  border-radius: 6px;
+  color: #9a4652;
+  background: #fff;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.importation-delete:disabled {
+  cursor: wait;
+  opacity: 0.6;
 }
 
 .product-card {
@@ -681,6 +706,12 @@ mark {
   }
 
   .importation-card {
+    grid-template-columns: 1fr;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .importation-card-main {
     grid-template-columns: 1fr;
     align-items: flex-start;
     gap: 10px;

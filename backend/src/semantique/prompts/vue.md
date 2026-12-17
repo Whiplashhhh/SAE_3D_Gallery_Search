@@ -28,3 +28,9 @@ Réponds uniquement avec un objet JSON, sans texte autour, avec ces champs :
 - `elements_visibles` : les parties de l'objet visibles sur l'image (ex : ["dossier", "roulette"]).
 - `couleurs` : liste des couleurs visibles (ex : ["rouge", "noir"]).
 - `materiaux` : liste des matériaux visibles (ex : ["bois", "metal"]). Liste vide si on ne peut pas les reconnaître.
+- `identifiable` : `true` si cette vue permet de reconnaître le type général d'objet
+  (par exemple une chaise, une table ou un véhicule), `false` si l'image ne permet
+  pas de distinguer l'objet (vue vide, trop partielle, ambiguë ou modèle illisible).
+
+Ne confonds pas l'impossibilité d'identifier une marque ou un modèle commercial avec
+l'impossibilité de reconnaître le type général d'objet.

@@ -60,10 +60,11 @@ class FicheModele(BaseModel):
     mots_cles: list[MotCle] = Field(min_length=1, max_length=30)
     couleurs_dominantes: list[MotCle] = Field(max_length=10)
     etat: EtatModele
-    par_vue: list[DescriptionVue] = Field(min_length=1)
+    par_vue: list[DescriptionVue] = Field(default_factory=list)
     divergences_entre_vues: list[TexteNonVide]
     embedding: Embedding
     duree_ms: DureeMs
+    mode_description: Literal["ia", "manuelle"] = "ia"
 
     # Règles portant sur plusieurs champs a la fois
 
@@ -103,4 +104,11 @@ class FicheModele(BaseModel):
 
         if doublons:
             raise ValueError(f"couleurs_dominantes en doublon : {', '.join(doublons)}")
+        return self
+
+    @model_validator(mode="after")
+    def _verifier_descriptions_vues(self) -> "FicheModele":
+        """Les fiches IA ont des descriptions par vue; une fiche manuelle peut ne pas en avoir."""
+        if not self.par_vue and self.mode_description != "manuelle":
+            raise ValueError("par_vue ne peut être vide que pour une fiche manuelle.")
         return self

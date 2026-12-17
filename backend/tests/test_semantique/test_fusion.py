@@ -61,12 +61,14 @@ def descriptions():
             elements_visibles=["dossier", "roulette"],
             couleurs=["rouge"],
             materiaux=["tissu"],
+            identifiable=True,
         ),
         SortieVueVlm(
             description="Chaise vue de dessus.",
             elements_visibles=["assise"],
             couleurs=["rouge", "noir"],
             materiaux=[],
+            identifiable=True,
         ),
     ]
 

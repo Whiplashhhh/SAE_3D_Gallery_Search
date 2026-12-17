@@ -46,3 +46,126 @@
   font: inherit;
   font-size: 0.78rem;
 }
+
+.batch-export {
+  margin-top: 24px;
+  padding: 22px;
+  border: 1px solid #e1e4f2;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.batch-export-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.batch-export-heading h2 {
+  margin-bottom: 5px;
+  font-size: 1.2rem;
+}
+
+.batch-export-heading p,
+.batch-export-note {
+  color: #727783;
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
+.batch-export-toggle,
+.batch-export-download {
+  padding: 11px 16px;
+  border-radius: 6px;
+  color: #fff;
+  background: #536cdb;
+  font-weight: 700;
+}
+
+.batch-export-toggle:hover,
+.batch-export-download:hover:not(:disabled) {
+  background: #4058c5;
+}
+
+.batch-export-editor {
+  margin-top: 18px;
+}
+
+.batch-export-note {
+  margin-bottom: 14px;
+}
+
+.batch-export-list {
+  display: grid;
+  max-height: 540px;
+  gap: 12px;
+  overflow: auto;
+  padding-right: 4px;
+}
+
+.batch-export-item {
+  display: grid;
+  grid-template-columns: minmax(180px, 0.8fr) minmax(260px, 1.4fr);
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid #e7e7e8;
+  border-radius: 7px;
+}
+
+.batch-export-item label {
+  display: grid;
+  gap: 7px;
+  color: #555b68;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.batch-export-item input,
+.batch-export-item textarea {
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid #dfe1e8;
+  border-radius: 5px;
+  color: #252a36;
+  background: #fff;
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 400;
+}
+
+.batch-export-item textarea {
+  min-height: 72px;
+  resize: vertical;
+}
+
+.batch-export-download {
+  display: block;
+  margin: 16px 0 0 auto;
+}
+
+.batch-export-download:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+@media (max-width: 640px) {
+  .batch-export {
+    padding: 16px;
+  }
+
+  .batch-export-heading,
+  .batch-export-item {
+    align-items: stretch;
+    grid-template-columns: 1fr;
+  }
+
+  .batch-export-heading {
+    flex-direction: column;
+  }
+
+  .batch-export-toggle,
+  .batch-export-download {
+    width: 100%;
+  }
+}

@@ -33,6 +33,16 @@
   line-height: 1.6;
 }
 
+.importation-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+  color: #7a5a18;
+  font-size: 0.88rem;
+}
+
 .indexation-error {
   color: #9a4652;
 }
@@ -166,6 +176,128 @@
   color: #626875;
   font-size: 0.85rem;
   overflow-wrap: anywhere;
+}
+
+.recovery-section {
+  margin-top: 30px;
+}
+
+.recovery-section > p {
+  color: #777d8a;
+  line-height: 1.55;
+}
+
+.recovery-model {
+  margin-top: 14px;
+  padding: 18px;
+  border: 1px solid #e8d9ae;
+  border-radius: 8px;
+  background: #fffdf7;
+}
+
+.recovery-model-heading,
+.recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.recovery-model-heading span {
+  color: #7a5a18;
+  font-size: 0.85rem;
+}
+
+.recovery-exhausted {
+  margin-top: 12px;
+  color: #7a5a18;
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.recovery-actions {
+  justify-content: flex-start;
+  margin-top: 14px;
+}
+
+.recovery-actions button,
+.manual-form button {
+  min-height: 40px;
+  padding: 9px 14px;
+  border: 1px solid #536cdb;
+  border-radius: 6px;
+  color: #fff;
+  background: #536cdb;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.recovery-actions .recovery-secondary {
+  color: #465080;
+  background: #fff;
+}
+
+.recovery-actions button:disabled,
+.manual-form button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.manual-form {
+  display: grid;
+  gap: 14px;
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid #e8e1ce;
+}
+
+.manual-form label {
+  display: grid;
+  gap: 6px;
+  color: #404657;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.manual-form input,
+.manual-form textarea,
+.manual-form select {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #d6d9e1;
+  border-radius: 6px;
+  color: #30374a;
+  background: #fff;
+  font: inherit;
+  font-weight: 400;
+}
+
+.manual-form textarea {
+  resize: vertical;
+}
+
+.manual-preview {
+  display: grid;
+  gap: 9px;
+}
+
+.manual-preview > p {
+  margin: 0;
+  color: #777d8a;
+  line-height: 1.5;
+}
+
+.preview-retry {
+  margin-left: 8px;
+  border: 0;
+  color: #536cdb;
+  background: none;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 @media (max-width: 600px) {

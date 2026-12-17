@@ -113,7 +113,15 @@ watch(
           <p v-else class="detail-status" role="status">Chargement de l’aperçu 3D...</p>
         </section>
 
-        <section class="detail-section" aria-labelledby="views-title">
+        <p v-if="model.mode_description === 'manuelle'" class="detail-muted">
+          Cette fiche a été renseignée manuellement; aucune description par vue n’est disponible.
+        </p>
+
+        <section
+          v-if="model.mode_description !== 'manuelle'"
+          class="detail-section"
+          aria-labelledby="views-title"
+        >
           <h2 id="views-title">Vues rendues et descriptions</h2>
           <div class="view-description-list">
             <article v-for="view in model.par_vue" :key="view.nom" class="view-description">
@@ -130,7 +138,11 @@ watch(
           </div>
         </section>
 
-        <section class="detail-section" aria-labelledby="divergences-title">
+        <section
+          v-if="model.mode_description !== 'manuelle'"
+          class="detail-section"
+          aria-labelledby="divergences-title"
+        >
           <h2 id="divergences-title">Divergences entre les vues</h2>
           <ul v-if="model.divergences_entre_vues.length">
             <li v-for="(divergence, index) in model.divergences_entre_vues" :key="index">

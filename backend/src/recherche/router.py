@@ -1,9 +1,11 @@
+import asyncio
 import hashlib
 import json
 import logging
 import re
 import shutil
 import tempfile
+import zipfile
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from time import perf_counter
@@ -12,12 +14,23 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 
-from contrats import ContratInvalide, FicheModele, charger_manifeste
+from contrats import (
+    VERSION_CONTRATS,
+    ContratInvalide,
+    DureeMs,
+    Embedding,
+    FicheModele,
+    charger_manifeste,
+    ecrire_json,
+)
 
 from ..contrats import charger_sources_importees
 from ..contrats.schemas.recherche import (
+    DescriptionManuelleRequete,
     EtapeImportation,
+    ExportModelesRequete,
     ImportationProgression,
     ImportationReponse,
     ModeleDetail,
@@ -132,7 +145,9 @@ def trouver_fichier_modele(
         ) from erreur
 
     if manifeste.id_modele != identifiant:
-        logger.error("Le manifeste de rendu ne correspond pas au modèle %s.", identifiant)
+        logger.error(
+            "Le manifeste de rendu ne correspond pas au modèle %s.", identifiant
+        )
         return None
 
     fichier = _chemin_persistant(project_root, manifeste.fichier_source)
@@ -153,6 +168,27 @@ def trouver_ressource_modele(
     project_root: Path,
 ) -> Path | None:
     """Retrouve une texture ou un fichier associé dans le dossier du modèle."""
+    source = trouver_fichier_modele(identifiant, models_dir, rendus_dir, project_root)
+    if source is None:
+        return None
+
+    models_root = models_dir.resolve()
+    relative = source.relative_to(models_root)
+    if len(relative.parts) == 1:
+        return None
+    return trouver_ressource_associee(
+        source,
+        models_root / relative.parts[0],
+        nom,
+    )
+
+
+def trouver_ressource_associee(
+    source: Path,
+    dossier_modele: Path,
+    nom: str,
+) -> Path | None:
+    """Cherche un fichier associé au modèle sans sortir du dossier d'import."""
     if (
         not nom
         or "/" in nom
@@ -162,15 +198,11 @@ def trouver_ressource_modele(
     ):
         return None
 
-    source = trouver_fichier_modele(identifiant, models_dir, rendus_dir, project_root)
-    if source is None:
+    dossier_modele = dossier_modele.resolve()
+    source = source.resolve()
+    if not source.is_relative_to(dossier_modele):
         return None
 
-    models_root = models_dir.resolve()
-    relative = source.relative_to(models_root)
-    if len(relative.parts) == 1:
-        return None
-    dossier_modele = models_root / relative.parts[0]
     dossier = source.parent
     while dossier.is_relative_to(dossier_modele):
         candidats = [
@@ -277,8 +309,7 @@ def _supprimer_source_importee(identifiant: str, models_dir: Path) -> None:
 
         archive_relative = source.get("fichier_archive")
         if archive_relative and not any(
-            item.get("fichier_archive") == archive_relative
-            for item in sources.values()
+            item.get("fichier_archive") == archive_relative for item in sources.values()
         ):
             archive = _chemin_persistant(models_dir, archive_relative)
             if archive is not None:
@@ -291,9 +322,11 @@ def _supprimer_source_importee(identifiant: str, models_dir: Path) -> None:
                 importation = ImportationProgression.model_validate_json(
                     chemin_suivi.read_text(encoding="utf-8")
                 )
-                chemin_relatif = PurePosixPath(source["fichier_source"]).relative_to(
-                    dossier_lot.name
-                ).as_posix()
+                chemin_relatif = (
+                    PurePosixPath(source["fichier_source"])
+                    .relative_to(dossier_lot.name)
+                    .as_posix()
+                )
                 importation.fichiers_modeles = [
                     fichier
                     for fichier in importation.fichiers_modeles
@@ -331,10 +364,8 @@ def _charger_importations(models_dir: Path) -> list[ImportationProgression]:
     importations = []
     for chemin in repertoire.glob("import-*.json"):
         try:
-            importations.append(
-                ImportationProgression.model_validate_json(
-                    chemin.read_text(encoding="utf-8")
-                )
+            importation = ImportationProgression.model_validate_json(
+                chemin.read_text(encoding="utf-8")
             )
         except (OSError, ValueError):
             logger.exception("Impossible de lire l'état d'importation %s", chemin)
@@ -342,9 +373,151 @@ def _charger_importations(models_dir: Path) -> list[ImportationProgression]:
                 status_code=500,
                 detail="Impossible de charger l'état des importations.",
             ) from None
+        if importation.statut != "suppression_terminee":
+            importations.append(importation)
     return sorted(
         importations, key=lambda importation: importation.date_creation, reverse=True
     )
+
+
+def _charger_importation(models_dir: Path, identifiant: str) -> ImportationProgression:
+    if not re.fullmatch(r"import-[0-9a-f]{32}", identifiant):
+        raise HTTPException(status_code=404, detail="importation introuvable")
+    chemin = _repertoire_imports(models_dir) / f"{identifiant}.json"
+    if not chemin.is_file():
+        raise HTTPException(status_code=404, detail="importation introuvable")
+    try:
+        return ImportationProgression.model_validate_json(
+            chemin.read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        logger.exception("Impossible de lire l'état d'importation %s", chemin)
+        raise HTTPException(
+            status_code=500, detail="Impossible de charger l'état de l'importation."
+        ) from None
+
+
+def _source_du_modele_importe(
+    models_dir: Path, identifiant_importation: str, identifiant_modele: str
+) -> dict[str, str | None]:
+    if not re.fullmatch(r"[0-9a-f]{16}", identifiant_modele):
+        raise HTTPException(status_code=404, detail="modèle introuvable")
+    _sources_importees(models_dir)
+    chemin = models_dir / identifiant_importation / ".sources.json"
+    try:
+        sources = json.loads(chemin.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        logger.exception("Impossible de charger les sources de l'import %s", chemin)
+        raise HTTPException(
+            status_code=500, detail="Impossible de charger les sources de l'import."
+        ) from None
+    source = sources.get(identifiant_modele) if isinstance(sources, dict) else None
+    if not isinstance(source, dict):
+        raise HTTPException(
+            status_code=404, detail="modèle introuvable dans cet import"
+        )
+    return source
+
+
+def _verifier_echec_recuperable(
+    importation: ImportationProgression,
+    identifiant_modele: str,
+) -> None:
+    etape_vlm = next(
+        (etape for etape in importation.etapes if etape.id == "lot-b-vlm"), None
+    )
+    etape_llm = next(
+        (etape for etape in importation.etapes if etape.id == "lot-b-llm"), None
+    )
+    erreur_vlm = (
+        etape_vlm.codes_erreur.get(identifiant_modele)
+        if etape_vlm is not None
+        else None
+    )
+    erreur_llm = (
+        etape_llm.codes_erreur.get(identifiant_modele)
+        if etape_llm is not None
+        else None
+    )
+    if (
+        erreur_vlm not in {"description_vlm_impossible", "modele_non_identifiable"}
+        and erreur_llm != "erreur_technique"
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Ce modèle n'a pas d'échec VLM ou LLM récupérable.",
+        )
+    if identifiant_modele in importation.actions_en_cours:
+        raise HTTPException(
+            status_code=409,
+            detail="Une action est déjà en cours pour ce modèle.",
+        )
+
+
+def _verifier_import_non_supprime(
+    models_dir: Path,
+    identifiant_importation: str,
+) -> None:
+    if (models_dir / ".actions" / f"{identifiant_importation}.delete").is_file():
+        raise HTTPException(
+            status_code=409, detail="Cette importation est en cours de suppression."
+        )
+
+
+def _terminer_modele_manuellement(
+    importation: ImportationProgression,
+    identifiant_modele: str,
+    nombre_modeles: int,
+) -> None:
+    importation.actions_en_cours = [
+        modele
+        for modele in importation.actions_en_cours
+        if modele != identifiant_modele
+    ]
+    for identifiant_etape in (
+        "lot-b-vlm",
+        "lot-b-llm",
+        "lot-b-embedding",
+        "lot-c",
+    ):
+        etape = next(
+            (item for item in importation.etapes if item.id == identifiant_etape),
+            None,
+        )
+        if etape is None:
+            continue
+        etape.codes_erreur.pop(identifiant_modele, None)
+        if identifiant_modele not in etape.modeles_termines:
+            etape.modeles_termines.append(identifiant_modele)
+        etape.nombre_modeles_total = nombre_modeles
+        etape.nombre_modeles_termines = len(etape.modeles_termines)
+        etape.statut = (
+            "echec"
+            if etape.codes_erreur
+            else "terminee"
+            if etape.nombre_modeles_termines >= nombre_modeles
+            else "en_cours"
+        )
+
+    traitement = [etape for etape in importation.etapes if etape.id != "import"]
+    if importation.actions_en_cours or any(
+        etape.statut == "en_cours" for etape in traitement
+    ):
+        importation.statut = "en_cours"
+        importation.message = (
+            "La fiche a été saisie manuellement; les autres traitements continuent."
+        )
+    elif any(etape.statut == "echec" for etape in traitement):
+        importation.statut = "echec"
+        importation.message = (
+            "Un ou plusieurs modèles de cet import sont encore en échec."
+        )
+    elif all(etape.statut == "terminee" for etape in traitement):
+        importation.statut = "terminee"
+        importation.message = "Fiche saisie manuellement et ajoutée au catalogue."
+    else:
+        importation.statut = "en_attente_traitement"
+        importation.message = "Fiche saisie manuellement; en attente des autres étapes."
 
 
 def get_indexation(request: Request) -> ServiceIndexation:
@@ -369,6 +542,25 @@ def fiche_info(fiche: FicheModele) -> ModeleInfo:
             "mots_cles": mots_cles,
         },
     )
+
+
+def _nom_archive(nom: str) -> str:
+    """Produit un nom de fichier sûr et portable pour l'archive exportée."""
+    resultat = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", nom).strip(" .")[:100]
+    if not resultat:
+        resultat = "modele"
+    if re.fullmatch(
+        r"(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?", resultat, re.IGNORECASE
+    ):
+        resultat = f"_{resultat}"
+    return resultat
+
+
+def _supprimer_archive_temporaire(chemin: str) -> None:
+    try:
+        Path(chemin).unlink(missing_ok=True)
+    except OSError:
+        logger.exception("Impossible de supprimer l'archive temporaire %s.", chemin)
 
 
 @router.post("/recherche", response_model=RechercheReponse)
@@ -588,6 +780,11 @@ async def upload_models(
         statut="en_attente_traitement",
         nombre_modeles=len(modeles),
         fichiers_modeles=chemins_relatifs,
+        fichiers_par_modele={
+            identifiant: source["fichier_source"].removeprefix(f"{identifiant_lot}/")
+            for identifiant, source in sources.items()
+            if source["fichier_source"] is not None
+        },
         etapes=[
             EtapeImportation(
                 id="import",
@@ -655,13 +852,257 @@ def obtenir_importation(
     models_dir: Annotated[Path, Depends(get_models_dir)],
 ):
     """Retourne l'avancement d'un lot importé."""
-    if not re.fullmatch(r"import-[0-9a-f]{32}", identifiant):
-        raise HTTPException(status_code=404, detail="importation introuvable")
+    return _charger_importation(models_dir, identifiant)
 
-    for importation in _charger_importations(models_dir):
-        if importation.id == identifiant:
-            return importation
-    raise HTTPException(status_code=404, detail="importation introuvable")
+
+@router.delete(
+    "/imports/{identifiant}",
+    response_model=ImportationProgression,
+    status_code=202,
+)
+def supprimer_importation(
+    identifiant: str,
+    models_dir: Annotated[Path, Depends(get_models_dir)],
+):
+    """Demande l'annulation du lot puis sa suppression après le travail actif."""
+    importation = _charger_importation(models_dir, identifiant)
+    if importation.statut == "suppression_terminee":
+        return importation
+
+    actions_dir = models_dir / ".actions"
+    action_file = actions_dir / f"{identifiant}.delete"
+    if action_file.is_file():
+        return importation
+
+    chemin_sources = models_dir / identifiant / ".sources.json"
+    try:
+        sources = json.loads(chemin_sources.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        logger.exception(
+            "Impossible de charger les sources de l'import %s", identifiant
+        )
+        raise HTTPException(
+            status_code=500, detail="Impossible de charger les modèles à supprimer."
+        ) from None
+    if not isinstance(sources, dict) or any(
+        not isinstance(modele_id, str) or not re.fullmatch(r"[0-9a-f]{16}", modele_id)
+        for modele_id in sources
+    ):
+        raise HTTPException(
+            status_code=500, detail="La liste des modèles de cet import est invalide."
+        )
+
+    actions_dir.mkdir(parents=True, exist_ok=True)
+    temporaire = actions_dir / f".{identifiant}.delete-{uuid4().hex}.tmp"
+    ancien_statut = importation.statut
+    ancien_message = importation.message
+    importation.suppression_demandee = True
+    importation.statut = "en_cours"
+    importation.message = (
+        "Suppression demandée. Le nettoyage commencera après l’opération active."
+    )
+    try:
+        _sauvegarder_importation(importation, models_dir)
+        if not action_file.exists():
+            temporaire.write_text(
+                json.dumps({"modeles": list(sources)}), encoding="utf-8"
+            )
+            temporaire.replace(action_file)
+    except OSError as erreur:
+        importation.suppression_demandee = False
+        importation.statut = ancien_statut
+        importation.message = ancien_message
+        try:
+            _sauvegarder_importation(importation, models_dir)
+        except OSError:
+            logger.exception(
+                "Impossible de restaurer l'état de l'import %s après l'échec de suppression",
+                identifiant,
+            )
+        temporaire.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=500, detail="Impossible de programmer la suppression."
+        ) from erreur
+    return importation
+
+
+@router.get("/imports/{identifiant_importation}/modeles/{identifiant_modele}/fichier")
+def obtenir_fichier_modele_importe(
+    identifiant_importation: str,
+    identifiant_modele: str,
+    models_dir: Annotated[Path, Depends(get_models_dir)],
+):
+    """Sert le modèle importé pour sa prévisualisation avant la création de fiche."""
+    _charger_importation(models_dir, identifiant_importation)
+    _verifier_import_non_supprime(models_dir, identifiant_importation)
+    source = _source_du_modele_importe(
+        models_dir, identifiant_importation, identifiant_modele
+    )
+    fichier = _chemin_persistant(models_dir, source["fichier_source"])
+    if fichier is None or fichier.suffix.lower() not in FORMATS_MODELES_ACCEPTES:
+        raise HTTPException(status_code=404, detail="fichier 3D indisponible")
+    return FileResponse(fichier, filename=fichier.name)
+
+
+@router.get(
+    "/imports/{identifiant_importation}/modeles/{identifiant_modele}/ressources/{nom}"
+)
+def obtenir_ressource_modele_importe(
+    identifiant_importation: str,
+    identifiant_modele: str,
+    nom: str,
+    models_dir: Annotated[Path, Depends(get_models_dir)],
+):
+    """Sert les textures associées au modèle pendant sa prévisualisation."""
+    _charger_importation(models_dir, identifiant_importation)
+    _verifier_import_non_supprime(models_dir, identifiant_importation)
+    source = _source_du_modele_importe(
+        models_dir, identifiant_importation, identifiant_modele
+    )
+    fichier_source = _chemin_persistant(models_dir, source["fichier_source"])
+    if fichier_source is None:
+        raise HTTPException(status_code=404, detail="fichier 3D indisponible")
+    fichier = trouver_ressource_associee(
+        fichier_source,
+        models_dir / identifiant_importation,
+        nom,
+    )
+    if fichier is None:
+        raise HTTPException(status_code=404, detail="fichier associé indisponible")
+    return FileResponse(fichier, filename=fichier.name)
+
+
+@router.post(
+    "/imports/{identifiant_importation}/modeles/{identifiant_modele}/analyse-approfondie",
+    response_model=ImportationProgression,
+    status_code=202,
+)
+def demander_analyse_approfondie(
+    identifiant_importation: str,
+    identifiant_modele: str,
+    models_dir: Annotated[Path, Depends(get_models_dir)],
+    chargeur: Annotated[ChargeurFiches, Depends(get_chargeur_fiches)],
+):
+    """Met en file une nouvelle analyse avec quatre vues pour un échec VLM."""
+    importation = _charger_importation(models_dir, identifiant_importation)
+    _verifier_import_non_supprime(models_dir, identifiant_importation)
+    _verifier_echec_recuperable(importation, identifiant_modele)
+    source = _source_du_modele_importe(
+        models_dir, identifiant_importation, identifiant_modele
+    )
+    if _chemin_persistant(models_dir, source["fichier_source"]) is None:
+        raise HTTPException(status_code=404, detail="fichier 3D indisponible")
+    if chargeur.obtenir(identifiant_modele) is not None:
+        raise HTTPException(status_code=409, detail="Ce modèle est déjà indexé.")
+
+    actions_dir = models_dir / ".actions"
+    action_file = actions_dir / f"{identifiant_modele}.deep"
+    actions_dir.mkdir(parents=True, exist_ok=True)
+    if identifiant_modele in importation.analyses_approfondies_effectuees:
+        raise HTTPException(
+            status_code=409,
+            detail="L’analyse avec quatre vues a déjà été tentée; saisissez la fiche manuellement.",
+        )
+    try:
+        with action_file.open("x", encoding="utf-8") as fichier_action:
+            fichier_action.write(identifiant_importation)
+    except FileExistsError:
+        raise HTTPException(
+            status_code=409, detail="Cette analyse est déjà en attente."
+        ) from None
+
+    for etape in importation.etapes:
+        if etape.id != "lot-b-vlm":
+            etape.codes_erreur.pop(identifiant_modele, None)
+        if identifiant_modele in etape.modeles_termines:
+            etape.modeles_termines.remove(identifiant_modele)
+        etape.nombre_modeles_termines = len(etape.modeles_termines)
+        etape.nombre_modeles_total = importation.nombre_modeles
+        if etape.id == "lot-a" or etape.id == "lot-b-vlm":
+            etape.statut = "en_attente"
+        elif etape.id in {"lot-b-llm", "lot-b-embedding", "lot-c"}:
+            etape.statut = "a_venir"
+
+    importation.actions_en_cours.append(identifiant_modele)
+    importation.analyses_approfondies_effectuees.append(identifiant_modele)
+    importation.statut = "en_cours"
+    importation.message = "Analyse approfondie en attente du service d’indexation."
+    try:
+        _sauvegarder_importation(importation, models_dir)
+    except OSError as erreur:
+        action_file.unlink(missing_ok=True)
+        logger.exception(
+            "Impossible de sauvegarder la relance du modèle %s", identifiant_modele
+        )
+        raise HTTPException(
+            status_code=500, detail="Impossible de programmer la nouvelle analyse."
+        ) from erreur
+    return importation
+
+
+@router.post(
+    "/imports/{identifiant_importation}/modeles/{identifiant_modele}/description-manuelle",
+    response_model=ImportationProgression,
+)
+async def saisir_description_manuelle(
+    identifiant_importation: str,
+    identifiant_modele: str,
+    donnees: DescriptionManuelleRequete,
+    request: Request,
+    models_dir: Annotated[Path, Depends(get_models_dir)],
+    chargeur: Annotated[ChargeurFiches, Depends(get_chargeur_fiches)],
+    indexation: Annotated[ServiceIndexation, Depends(get_indexation)],
+):
+    """Crée et indexe une fiche à partir des métadonnées fournies par l'utilisateur."""
+    importation = _charger_importation(models_dir, identifiant_importation)
+    _verifier_import_non_supprime(models_dir, identifiant_importation)
+    _verifier_echec_recuperable(importation, identifiant_modele)
+    source = _source_du_modele_importe(
+        models_dir, identifiant_importation, identifiant_modele
+    )
+    if _chemin_persistant(models_dir, source["fichier_source"]) is None:
+        raise HTTPException(status_code=404, detail="fichier 3D indisponible")
+    if chargeur.obtenir(identifiant_modele) is not None:
+        raise HTTPException(status_code=409, detail="Ce modèle est déjà indexé.")
+
+    debut_embedding = perf_counter()
+    vecteur = await asyncio.to_thread(
+        request.app.state.embeddings.encoder, donnees.description
+    )
+    fiche = FicheModele(
+        version=VERSION_CONTRATS,
+        id_modele=identifiant_modele,
+        titre=donnees.titre,
+        description=donnees.description,
+        categorie=donnees.categorie,
+        mots_cles=donnees.mots_cles,
+        couleurs_dominantes=[],
+        etat=donnees.etat,
+        par_vue=[],
+        divergences_entre_vues=[],
+        embedding=Embedding(
+            modele=request.app.state.ollama.modele_embedding,
+            dimension=len(vecteur),
+            vecteur=vecteur,
+        ),
+        duree_ms=DureeMs(
+            vlm=0,
+            llm=0,
+            embedding=round((perf_counter() - debut_embedding) * 1000),
+        ),
+        mode_description="manuelle",
+    )
+
+    indexation.indexer(fiche)
+    ecrire_json(fiche, chargeur.dossier / f"{identifiant_modele}.json")
+    sources = json.loads(
+        (models_dir / identifiant_importation / ".sources.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    _terminer_modele_manuellement(importation, identifiant_modele, len(sources))
+    _sauvegarder_importation(importation, models_dir)
+    return importation
 
 
 @router.get("/models", response_model=list[ModeleInfo])
@@ -696,6 +1137,117 @@ def list_models(
     return modeles
 
 
+@router.post("/modeles/exporter")
+def exporter_modeles(
+    requete: ExportModelesRequete,
+    chargeur: Annotated[ChargeurFiches, Depends(get_chargeur_fiches)],
+    models_dir: Annotated[Path, Depends(get_models_dir)],
+    rendus_dir: Annotated[Path, Depends(get_rendus_dir)],
+    project_root: Annotated[Path, Depends(get_project_root)],
+):
+    """Prépare un ZIP des modèles du catalogue avec les noms et descriptions fournis."""
+    fiches = {fiche.id_modele: fiche for fiche in chargeur.charger()}
+    editions = {modele.id: modele for modele in requete.modeles}
+    if len(editions) != len(requete.modeles):
+        raise HTTPException(
+            status_code=422,
+            detail="Chaque modèle ne doit apparaître qu'une fois dans l'export.",
+        )
+    if set(editions) != set(fiches):
+        raise HTTPException(
+            status_code=422,
+            detail="L'export doit contenir exactement tous les modèles du catalogue.",
+        )
+
+    modeles_a_exporter: list[tuple[str, str, Path]] = []
+    indisponibles: list[str] = []
+    for identifiant, edition in editions.items():
+        fichier = trouver_fichier_modele(
+            identifiant,
+            models_dir,
+            rendus_dir,
+            project_root,
+        )
+        if fichier is None or not fichier.resolve().is_relative_to(
+            models_dir.resolve()
+        ):
+            indisponibles.append(edition.nom)
+        else:
+            modeles_a_exporter.append((identifiant, edition.nom, fichier))
+    if indisponibles:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Fichier 3D indisponible pour : "
+                + ", ".join(indisponibles)
+                + ". Aucun ZIP n'a été créé."
+            ),
+        )
+
+    with tempfile.NamedTemporaryFile(
+        prefix="modeles-renommes-",
+        suffix=".zip",
+        delete=False,
+    ) as temporaire:
+        chemin_archive = Path(temporaire.name)
+    manifeste: list[dict[str, str]] = []
+    try:
+        with zipfile.ZipFile(
+            chemin_archive,
+            "w",
+            compression=zipfile.ZIP_DEFLATED,
+            compresslevel=1,
+        ) as archive:
+            for identifiant, nom, source in modeles_a_exporter:
+                edition = editions[identifiant]
+                nom_sain = _nom_archive(nom)
+                dossier_archive = f"{nom_sain}_{identifiant}"
+                chemin_modele_archive = (
+                    f"{dossier_archive}/{nom_sain}{source.suffix.lower()}"
+                )
+                archive.write(source, chemin_modele_archive)
+
+                dossier_source = source.parent.resolve()
+                for ressource in sorted(dossier_source.iterdir()):
+                    if (
+                        ressource.is_file()
+                        and ressource != source
+                        and ressource.suffix.lower() in FORMATS_ASSOCIES_ACCEPTES
+                        and ressource.resolve().is_relative_to(dossier_source)
+                    ):
+                        archive.write(
+                            ressource,
+                            f"{dossier_archive}/{ressource.name}",
+                        )
+
+                manifeste.append(
+                    {
+                        "id": identifiant,
+                        "nom": edition.nom,
+                        "description": edition.description,
+                        "fichier": chemin_modele_archive,
+                    }
+                )
+            archive.writestr(
+                "modeles.json",
+                json.dumps({"modeles": manifeste}, ensure_ascii=False, indent=2),
+            )
+    except OSError as erreur:
+        _supprimer_archive_temporaire(str(chemin_archive))
+        logger.exception("Impossible de créer l'archive des modèles.")
+        raise HTTPException(
+            status_code=500,
+            detail="Impossible de créer l'archive des modèles.",
+        ) from erreur
+
+    return FileResponse(
+        chemin_archive,
+        media_type="application/zip",
+        filename="modeles-renommes.zip",
+        background=BackgroundTask(_supprimer_archive_temporaire, str(chemin_archive)),
+    )
+
+
 @router.get("/models/{id}", response_model=ModeleInfo)
 def get_model(
     id: str,
@@ -728,6 +1280,7 @@ def get_modele(
         fichier_3d_disponible=(
             trouver_fichier_modele(id, models_dir, rendus_dir, project_root) is not None
         ),
+        mode_description=fiche.mode_description,
     )
 
 
@@ -840,6 +1393,7 @@ def delete_modele(
     indexation.supprimer(id)
     if not chargeur.supprimer(id):
         raise HTTPException(status_code=500, detail="Impossible de supprimer la fiche.")
+
 
 @router.get("/stats", response_model=StatsReponse)
 def stats(

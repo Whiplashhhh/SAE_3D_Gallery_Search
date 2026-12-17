@@ -22,6 +22,13 @@ export interface GalleryModelDetail extends GalleryModel {
   par_vue: ModelViewDescription[]
   divergences_entre_vues: string[]
   fichier_3d_disponible: boolean
+  mode_description: 'ia' | 'manuelle'
+}
+
+export interface ModelExportEdit {
+  id: string
+  nom: string
+  description: string
 }
 
 interface ApiModelInfo {
@@ -34,6 +41,7 @@ interface ApiModelDetail extends ApiModelInfo {
   par_vue: ModelViewDescription[]
   divergences_entre_vues: string[]
   fichier_3d_disponible: boolean
+  mode_description: 'ia' | 'manuelle'
 }
 
 export interface ImportationEtape {
@@ -46,16 +54,32 @@ export interface ImportationEtape {
   tokens_total: number | null
   nombre_modeles_termines: number
   nombre_modeles_total: number
+  codes_erreur: Record<
+    string,
+    'description_vlm_impossible' | 'modele_non_identifiable' | 'erreur_technique'
+  >
 }
 
 export interface ImportationProgression {
   id: string
   date_creation: string
-  statut: 'en_attente_traitement' | 'en_cours' | 'terminee' | 'echec'
+  statut: 'en_attente_traitement' | 'en_cours' | 'terminee' | 'echec' | 'suppression_terminee'
   nombre_modeles: number
   fichiers_modeles: string[]
   etapes: ImportationEtape[]
   message: string
+  actions_en_cours: string[]
+  fichiers_par_modele: Record<string, string>
+  suppression_demandee: boolean
+  analyses_approfondies_effectuees: string[]
+}
+
+export interface DescriptionManuelle {
+  titre: string
+  description: string
+  categorie: string
+  mots_cles: string[]
+  etat: 'intact' | 'endommage' | 'ruine' | 'incomplet' | 'indetermine'
 }
 
 interface ImportationReponse {
@@ -146,6 +170,25 @@ async function request<T>(path: string): Promise<T> {
   return response.json() as Promise<T>
 }
 
+async function postRequest<T>(path: string, body?: unknown): Promise<T> {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  if (!response.ok) {
+    let detail = `L'API a répondu avec le statut ${response.status}.`
+    try {
+      const payload = (await response.json()) as { detail?: string }
+      if (payload.detail) detail = payload.detail
+    } catch {
+      // Le message HTTP reste utile si l'API ne renvoie pas de détail JSON.
+    }
+    throw new Error(detail)
+  }
+  return response.json() as Promise<T>
+}
+
 /** Envoie un lot de modèles et ressources en rapportant la progression réelle du transfert. */
 export async function uploadModels(
   files: File[],
@@ -208,6 +251,43 @@ export async function getImportation(id: string): Promise<ImportationProgression
   return request<ImportationProgression>(`/api/imports/${encodeURIComponent(id)}`)
 }
 
+export async function deleteImportation(id: string): Promise<ImportationProgression> {
+  const response = await fetch(`/api/imports/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  })
+  if (!response.ok) {
+    let detail = `L'API a répondu avec le statut ${response.status}.`
+    try {
+      const payload = (await response.json()) as { detail?: string }
+      if (payload.detail) detail = payload.detail
+    } catch {
+      // Le message HTTP reste utile si l'API ne renvoie pas de détail JSON.
+    }
+    throw new Error(detail)
+  }
+  return response.json() as Promise<ImportationProgression>
+}
+
+export async function relancerAnalyseApprofondie(
+  importationId: string,
+  modelId: string,
+): Promise<ImportationProgression> {
+  return postRequest<ImportationProgression>(
+    `/api/imports/${encodeURIComponent(importationId)}/modeles/${encodeURIComponent(modelId)}/analyse-approfondie`,
+  )
+}
+
+export async function enregistrerDescriptionManuelle(
+  importationId: string,
+  modelId: string,
+  description: DescriptionManuelle,
+): Promise<ImportationProgression> {
+  return postRequest<ImportationProgression>(
+    `/api/imports/${encodeURIComponent(importationId)}/modeles/${encodeURIComponent(modelId)}/description-manuelle`,
+    description,
+  )
+}
+
 /** Supprime un modèle via son identifiant encodé dans l'URL. */
 export async function deleteModel(id: string): Promise<void> {
   const response = await fetch(`/api/modeles/${encodeURIComponent(id)}`, {
@@ -231,6 +311,26 @@ export async function listModels(): Promise<GalleryModel[]> {
   return models.map((model) => toModel(model))
 }
 
+/** Crée un ZIP des modèles avec les noms et descriptions édités dans le catalogue. */
+export async function exportModelsArchive(modeles: ModelExportEdit[]): Promise<Blob> {
+  const response = await fetch('/api/modeles/exporter', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ modeles }),
+  })
+  if (!response.ok) {
+    let detail = `L'API a répondu avec le statut ${response.status}.`
+    try {
+      const payload = (await response.json()) as { detail?: string }
+      if (payload.detail) detail = payload.detail
+    } catch {
+      // Le message HTTP reste utile si l'API ne renvoie pas de détail JSON.
+    }
+    throw new Error(detail)
+  }
+  return response.blob()
+}
+
 /** Charge une fiche complète, sans exposer son vecteur d'embedding. */
 export async function getModel(id: string): Promise<GalleryModelDetail> {
   const detail = await request<ApiModelDetail>(`/api/modeles/${encodeURIComponent(id)}`)
@@ -239,6 +339,7 @@ export async function getModel(id: string): Promise<GalleryModelDetail> {
     par_vue: detail.par_vue,
     divergences_entre_vues: detail.divergences_entre_vues,
     fichier_3d_disponible: detail.fichier_3d_disponible,
+    mode_description: detail.mode_description,
   }
 }
 
@@ -252,16 +353,33 @@ export function modelResourceBaseUrl(id: string): string {
   return `/api/modeles/${encodeURIComponent(id)}/ressources`
 }
 
-/** Récupère le fichier source pour l'afficher dans ModelViewer. */
-export async function getModelFile(id: string): Promise<File> {
-  const response = await fetch(`/api/modeles/${encodeURIComponent(id)}/fichier`)
+/** Base des ressources du modèle importé, accessible avant l'indexation. */
+export function importedModelResourceBaseUrl(importationId: string, modelId: string): string {
+  return `/api/imports/${encodeURIComponent(importationId)}/modeles/${encodeURIComponent(modelId)}/ressources`
+}
+
+async function fichierDepuisUrl(url: string, fallbackName: string): Promise<File> {
+  const response = await fetch(url)
   if (!response.ok) {
     throw new Error(`L'API a répondu avec le statut ${response.status}.`)
   }
 
   const disposition = response.headers.get('content-disposition') || ''
-  const filename = disposition.match(/filename="([^"]+)"/i)?.[1] || `${id}.obj`
+  const filename = disposition.match(/filename="([^"]+)"/i)?.[1] || fallbackName
   return new File([await response.blob()], filename)
+}
+
+/** Récupère le fichier source pour l'afficher dans ModelViewer. */
+export async function getModelFile(id: string): Promise<File> {
+  return fichierDepuisUrl(`/api/modeles/${encodeURIComponent(id)}/fichier`, `${id}.obj`)
+}
+
+/** Récupère le modèle importé avant qu'une fiche de catalogue n'existe. */
+export async function getImportedModelFile(importationId: string, modelId: string): Promise<File> {
+  return fichierDepuisUrl(
+    `/api/imports/${encodeURIComponent(importationId)}/modeles/${encodeURIComponent(modelId)}/fichier`,
+    `${modelId}.obj`,
+  )
 }
 
 /**

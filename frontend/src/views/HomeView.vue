@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
+  deleteImportation,
+  getImportation,
   listImportations,
   listModels,
   type GalleryModel,
@@ -16,15 +18,85 @@ const loading = ref(true)
 const error = ref('')
 const importations = ref<ImportationProgression[]>([])
 const importationsError = ref('')
+const suppressionError = ref('')
+const suppressionEnCours = ref('')
+const suppressionNotice = ref('')
+let suppressionTimer: number | undefined
 
-function libelleStatutImportation(statut: ImportationProgression['statut']) {
+function libelleStatutImportation(importation: ImportationProgression) {
   const libelles: Record<ImportationProgression['statut'], string> = {
     en_attente_traitement: 'En attente',
     en_cours: 'Indexation en cours',
     terminee: 'Terminée',
     echec: 'Échec',
+    suppression_terminee: 'Supprimée',
   }
-  return libelles[statut]
+  if (importation.suppression_demandee) return 'Suppression demandée'
+  return libelles[importation.statut]
+}
+
+async function supprimerLot(importation: ImportationProgression) {
+  if (
+    !window.confirm(
+      'Supprimer cette importation, y compris les modèles déjà indexés et leurs fichiers source ?',
+    )
+  ) {
+    return
+  }
+
+  suppressionEnCours.value = importation.id
+  suppressionError.value = ''
+  suppressionNotice.value = ''
+  try {
+    const resultat = await deleteImportation(importation.id)
+    remplacerImportation(resultat)
+    suppressionNotice.value = resultat.message
+    programmerSuiviSuppressions()
+  } catch (cause) {
+    suppressionError.value =
+      cause instanceof Error ? cause.message : 'Impossible de supprimer cette importation.'
+  } finally {
+    suppressionEnCours.value = ''
+  }
+}
+
+function remplacerImportation(resultat: ImportationProgression) {
+  importations.value = importations.value.map((importation) =>
+    importation.id === resultat.id ? resultat : importation,
+  )
+}
+
+function programmerSuiviSuppressions() {
+  if (suppressionTimer !== undefined) return
+  suppressionTimer = window.setTimeout(() => {
+    suppressionTimer = undefined
+    void actualiserSuppressions()
+  }, 2500)
+}
+
+async function actualiserSuppressions() {
+  const suppressions = importations.value.filter((importation) => importation.suppression_demandee)
+  await Promise.all(
+    suppressions.map(async (importation) => {
+      try {
+        const resultat = await getImportation(importation.id)
+        if (resultat.statut === 'suppression_terminee') {
+          importations.value = importations.value.filter((lot) => lot.id !== resultat.id)
+          suppressionNotice.value = resultat.message
+        } else {
+          remplacerImportation(resultat)
+        }
+      } catch (cause) {
+        suppressionError.value =
+          cause instanceof Error
+            ? cause.message
+            : 'Impossible d’actualiser la suppression de cette importation.'
+      }
+    }),
+  )
+  if (importations.value.some((importation) => importation.suppression_demandee)) {
+    programmerSuiviSuppressions()
+  }
 }
 
 onMounted(async () => {
@@ -42,9 +114,18 @@ onMounted(async () => {
 
   try {
     importations.value = await listImportations()
+    if (importations.value.some((importation) => importation.suppression_demandee)) {
+      programmerSuiviSuppressions()
+    }
   } catch (cause) {
     importationsError.value =
       cause instanceof Error ? cause.message : 'Impossible de charger les importations.'
+  }
+})
+
+onBeforeUnmount(() => {
+  if (suppressionTimer !== undefined) {
+    window.clearTimeout(suppressionTimer)
   }
 })
 
@@ -102,22 +183,44 @@ function search() {
       <p v-if="importationsError" class="catalogue-status catalogue-error">
         {{ importationsError }}
       </p>
-      <div v-else class="importations-list">
-        <RouterLink
+      <p v-if="suppressionNotice" class="catalogue-status" role="status">
+        {{ suppressionNotice }}
+      </p>
+      <p v-if="suppressionError" class="catalogue-status catalogue-error" role="alert">
+        {{ suppressionError }}
+      </p>
+      <div v-if="!importationsError" class="importations-list">
+        <article
           v-for="importation in importations"
           :key="importation.id"
           class="importation-card"
-          :to="{ name: 'indexation-detail', params: { id: importation.id } }"
         >
-          <div>
-            <strong>{{ importation.nombre_modeles }} modèle(s) importé(s)</strong>
-            <p>{{ importation.message }}</p>
-          </div>
-          <span class="importation-status" :class="`status-${importation.statut}`">
-            {{ libelleStatutImportation(importation.statut) }}
-          </span>
-          <span class="importation-card-link">Voir le détail →</span>
-        </RouterLink>
+          <RouterLink
+            class="importation-card-main"
+            :to="{ name: 'indexation-detail', params: { id: importation.id } }"
+          >
+            <div>
+              <strong>{{ importation.nombre_modeles }} modèle(s) importé(s)</strong>
+              <p>{{ importation.message }}</p>
+            </div>
+            <span class="importation-status" :class="`status-${importation.statut}`">
+              {{ libelleStatutImportation(importation) }}
+            </span>
+            <span class="importation-card-link">Voir le détail →</span>
+          </RouterLink>
+          <button
+            type="button"
+            class="importation-delete"
+            :disabled="Boolean(suppressionEnCours) || importation.suppression_demandee"
+            @click="supprimerLot(importation)"
+          >
+            {{
+              suppressionEnCours === importation.id || importation.suppression_demandee
+                ? 'Suppression…'
+                : 'Supprimer'
+            }}
+          </button>
+        </article>
       </div>
     </section>
 

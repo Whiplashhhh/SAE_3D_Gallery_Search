@@ -53,7 +53,12 @@ from semantique.vectorisation import (
     vectoriser,
     vectoriser_async,
 )
-from semantique.vue import DescriptionImpossible, decrire_vue, decrire_vue_async
+from semantique.vue import (
+    DescriptionImpossible,
+    ModeleNonIdentifiable,
+    decrire_vue,
+    decrire_vue_async,
+)
 
 NB_MAX_COULEURS = 10
 """Limite de couleurs_dominantes dans FicheModele."""
@@ -70,6 +75,15 @@ ERREURS_INDEXATION = (
 )
 logger = logging.getLogger(__name__)
 _ResultatEtape = TypeVar("_ResultatEtape")
+
+
+def _code_erreur_etape(id_etape: str, erreur: Exception) -> str:
+    if id_etape == "lot-b-vlm":
+        if isinstance(erreur, ModeleNonIdentifiable):
+            return "modele_non_identifiable"
+        if isinstance(erreur, DescriptionImpossible):
+            return "description_vlm_impossible"
+    return "erreur_technique"
 
 
 @dataclass
@@ -119,6 +133,7 @@ def _executer_etape(
                     "echec",
                     duree_ms=_ms_depuis(debut),
                     tokens=compteurs.resultat(),
+                    code_erreur=_code_erreur_etape(id_etape, erreur),
                 )
             except Exception as erreur_suivi:
                 logger.exception(
@@ -166,6 +181,7 @@ async def _executer_etape_async(
                     "echec",
                     duree_ms=_ms_depuis(debut),
                     tokens=compteurs.resultat(),
+                    code_erreur=_code_erreur_etape(id_etape, erreur),
                 )
             except Exception as erreur_suivi:
                 logger.exception(
@@ -207,8 +223,8 @@ def indexer_modele(
     models_dir = dossier_modeles_depuis_chemin(fichier_source)
 
     try:
-        descriptions, duree_vlm = _executer_etape(
-            lambda on_usage: [
+        def decrire_vues(on_usage: Callable[[StatistiquesTokens], None]):
+            descriptions = [
                 decrire_vue(
                     racine / vue.chemin,
                     client,
@@ -218,7 +234,13 @@ def indexer_modele(
                     on_usage=on_usage,
                 )
                 for vue in manifeste.vues
-            ],
+            ]
+            if not any(description.identifiable for description in descriptions):
+                raise ModeleNonIdentifiable(id_modele)
+            return descriptions
+
+        descriptions, duree_vlm = _executer_etape(
+            decrire_vues,
             models_dir=models_dir,
             id_modele=id_modele,
             id_etape="lot-b-vlm",
@@ -229,7 +251,6 @@ def indexer_modele(
                 descriptions,
                 client,
                 id_modele=id_modele,
-                couleurs_artificielles=manifeste.couleurs_artificielles,
                 config=config,
                 on_usage=on_usage,
             ),
@@ -313,6 +334,7 @@ async def indexer_modele_async(
                         racine / vue.chemin,
                         client,
                         id_modele=id_modele,
+                        couleurs_artificielles=manifeste.couleurs_artificielles,
                         config=config,
                         on_usage=on_usage,
                     )
@@ -325,6 +347,8 @@ async def indexer_modele_async(
                 if isinstance(resultat, BaseException):
                     raise resultat
                 descriptions.append(resultat)
+            if not any(description.identifiable for description in descriptions):
+                raise ModeleNonIdentifiable(id_modele)
             return descriptions
 
         descriptions, duree_vlm = await _executer_etape_async(

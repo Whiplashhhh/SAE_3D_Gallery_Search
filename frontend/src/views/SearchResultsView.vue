@@ -4,10 +4,13 @@ import { useRoute, useRouter } from 'vue-router'
 import ModelRender from '../components/ModelRender.vue'
 import {
   deleteModel,
+  exportModelsArchive,
   isRelevant,
+  listModels,
   relevanceLabel,
   searchModels,
   type GalleryModel,
+  type ModelExportEdit,
 } from '../services/galleryApi'
 import './SearchResultsView.css'
 
@@ -20,6 +23,16 @@ const loading = ref(false)
 const error = ref('')
 const deletingId = ref('')
 const showLessRelevant = ref(false)
+const exportOpen = ref(false)
+const exportLoading = ref(false)
+const exporting = ref(false)
+const exportError = ref('')
+const exportModels = ref<ModelExportEdit[]>([])
+const exportValid = computed(
+  () =>
+    exportModels.value.length > 0 &&
+    exportModels.value.every((model) => model.nom.trim() && model.description.trim()),
+)
 
 // L'API classe du meilleur au pire : les moins pertinents sont déjà à la fin.
 const relevantResults = computed(() => results.value.filter(isRelevant))
@@ -66,6 +79,7 @@ async function loadResults(value: string) {
   loading.value = true
   error.value = ''
   showLessRelevant.value = false
+  if (value.trim()) exportOpen.value = false
   try {
     results.value = await searchModels(value, categorie.value)
   } catch (cause) {
@@ -73,6 +87,51 @@ async function loadResults(value: string) {
     error.value = cause instanceof Error ? cause.message : 'Impossible de charger les résultats.'
   } finally {
     loading.value = false
+  }
+}
+
+async function ouvrirExport() {
+  if (exportOpen.value) {
+    exportOpen.value = false
+    return
+  }
+
+  exportOpen.value = true
+  exportLoading.value = true
+  exportError.value = ''
+  try {
+    const models = await listModels()
+    exportModels.value = models.map(({ id, title, description }) => ({
+      id,
+      nom: title,
+      description,
+    }))
+  } catch (cause) {
+    exportError.value =
+      cause instanceof Error ? cause.message : 'Impossible de charger le catalogue complet.'
+  } finally {
+    exportLoading.value = false
+  }
+}
+
+async function telechargerExport() {
+  exporting.value = true
+  exportError.value = ''
+  try {
+    const archive = await exportModelsArchive(exportModels.value)
+    const url = URL.createObjectURL(archive)
+    const lien = document.createElement('a')
+    lien.href = url
+    lien.download = 'modeles-renommes.zip'
+    document.body.append(lien)
+    lien.click()
+    lien.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch (cause) {
+    exportError.value =
+      cause instanceof Error ? cause.message : 'Impossible de préparer le ZIP des modèles.'
+  } finally {
+    exporting.value = false
   }
 }
 
@@ -161,6 +220,56 @@ async function removeModel(model: GalleryModel) {
         </span>
         <span class="sort-label">Triés par pertinence <span aria-hidden="true">⌄</span></span>
       </div>
+
+      <section v-if="!query && results.length" class="batch-export">
+        <div class="batch-export-heading">
+          <div>
+            <h2>Exporter le catalogue</h2>
+            <p>Modifiez les noms et descriptions, puis téléchargez tous les modèles dans un ZIP.</p>
+          </div>
+          <button type="button" class="batch-export-toggle" @click="ouvrirExport">
+            {{ exportOpen ? 'Fermer' : 'Modifier et exporter' }}
+          </button>
+        </div>
+
+        <div v-if="exportOpen" class="batch-export-editor">
+          <p class="batch-export-note">
+            Les changements sont inclus dans le ZIP et ne modifient pas les fiches du catalogue.
+          </p>
+          <p v-if="exportLoading" class="catalogue-status" role="status">
+            Chargement de tous les modèles...
+          </p>
+          <template v-else>
+            <div class="batch-export-list">
+              <article v-for="model in exportModels" :key="model.id" class="batch-export-item">
+                <label>
+                  Nom du modèle
+                  <input v-model="model.nom" type="text" maxlength="200" required />
+                </label>
+                <label>
+                  Description
+                  <textarea v-model="model.description" rows="3" required />
+                </label>
+              </article>
+            </div>
+            <button
+              class="batch-export-download"
+              type="button"
+              :disabled="!exportValid || exporting"
+              @click="telechargerExport"
+            >
+              {{
+                exporting
+                  ? 'Création du ZIP...'
+                  : `Télécharger les ${exportModels.length} modèles (.zip)`
+              }}
+            </button>
+          </template>
+        </div>
+        <p v-if="exportError" class="catalogue-status catalogue-error" role="alert">
+          {{ exportError }}
+        </p>
+      </section>
 
       <p v-if="error" class="catalogue-status catalogue-error">{{ error }}</p>
       <template v-else-if="!loading">

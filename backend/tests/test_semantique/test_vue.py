@@ -18,6 +18,7 @@ VALIDE = json.dumps({
     "elements_visibles": ["assise"],
     "couleurs": ["rouge"],
     "materiaux": [],
+    "identifiable": True,
 })
 INVALIDE = json.dumps({"description": "Assise rouge vue de face."})
 

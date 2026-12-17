@@ -20,6 +20,7 @@ def exemple():
         "elements_visibles": ["assise", "dossier", "accoudoir"],
         "couleurs": ["rouge", "noir"],
         "materiaux": ["plastique"],
+        "identifiable": True,
     }
 
 

@@ -65,6 +65,9 @@ def mettre_a_jour_etape(
     *,
     duree_ms: int | None = None,
     tokens: StatistiquesTokens | None = None,
+    code_erreur: Literal[
+        "description_vlm_impossible", "modele_non_identifiable", "erreur_technique"
+    ] | None = None,
 ) -> bool:
     """Met à jour les métriques agrégées d'une étape pour le lot du modèle."""
     for chemin_sources in models_dir.glob("import-*/.sources.json"):
@@ -116,19 +119,36 @@ def mettre_a_jour_etape(
                 etape.tokens_total = (etape.tokens_total or 0) + tokens.total
 
         if statut == "terminee":
+            etape.codes_erreur.pop(identifiant_modele, None)
             if suivi_lot_b_ancien and identifiant_etape != "lot-b-embedding":
                 etape.statut = "en_cours"
             else:
                 if identifiant_modele not in etape.modeles_termines:
                     etape.modeles_termines.append(identifiant_modele)
                 etape.nombre_modeles_termines = len(etape.modeles_termines)
-                etape.statut = (
-                    "terminee"
-                    if etape.nombre_modeles_termines >= etape.nombre_modeles_total
-                    else "en_cours"
-                )
+                if etape.codes_erreur:
+                    etape.statut = "echec"
+                else:
+                    etape.statut = (
+                        "terminee"
+                        if etape.nombre_modeles_termines >= etape.nombre_modeles_total
+                        else "en_cours"
+                    )
+        elif statut == "en_cours":
+            etape.codes_erreur.pop(identifiant_modele, None)
+            etape.statut = "echec" if etape.codes_erreur else "en_cours"
         else:
-            etape.statut = statut
+            etape.codes_erreur[identifiant_modele] = code_erreur or "erreur_technique"
+            etape.statut = "echec"
+
+        if statut == "echec" or (
+            identifiant_etape == "lot-c" and statut == "terminee"
+        ):
+            importation.actions_en_cours = [
+                modele
+                for modele in importation.actions_en_cours
+                if modele != identifiant_modele
+            ]
 
         if etape.statut == "terminee":
             position = _ETAPES_ORDRE.index(identifiant_etape)
@@ -145,7 +165,10 @@ def mettre_a_jour_etape(
                     suivante.statut = "en_attente"
 
         etapes_traitement = [item for item in importation.etapes if item.id != "import"]
-        if any(item.statut == "echec" for item in etapes_traitement):
+        if importation.actions_en_cours:
+            importation.statut = "en_cours"
+            importation.message = "Reprise du traitement en cours."
+        elif any(item.statut == "echec" for item in etapes_traitement):
             importation.statut = "echec"
             importation.message = f"Échec de l’étape : {etape.titre}."
         elif all(item.statut == "terminee" for item in etapes_traitement):

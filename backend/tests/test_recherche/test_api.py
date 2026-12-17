@@ -30,7 +30,9 @@ def _ajouter_fiche_indexee(client: TestClient, identifiant: str) -> None:
     )
 
 
-def _ecrire_manifeste_source(client: TestClient, identifiant: str, source: Path) -> None:
+def _ecrire_manifeste_source(
+    client: TestClient, identifiant: str, source: Path
+) -> None:
     chemin_relatif = source.relative_to(client.app.state.project_root).as_posix()
     manifeste = {
         "version": "1.0",
@@ -58,7 +60,30 @@ def _ecrire_manifeste_source(client: TestClient, identifiant: str, source: Path)
     chemin_manifeste.write_text(json.dumps(manifeste), encoding="utf-8")
 
 
+def _marquer_echec_etape(
+    client: TestClient,
+    importation_id: str,
+    identifiant: str,
+    etape_id: str,
+    code: str,
+) -> None:
+    chemin = client.app.state.models_dir / ".imports" / f"{importation_id}.json"
+    donnees = json.loads(chemin.read_text(encoding="utf-8"))
+    etape = next(item for item in donnees["etapes"] if item["id"] == etape_id)
+    etape["statut"] = "echec"
+    etape["codes_erreur"][identifiant] = code
+    chemin.write_text(json.dumps(donnees), encoding="utf-8")
+
+
+def _marquer_echec_vlm(
+    client: TestClient, importation_id: str, identifiant: str, code: str
+) -> None:
+    _marquer_echec_etape(client, importation_id, identifiant, "lot-b-vlm", code)
+
+
 class FauxOllama:
+    modele_embedding = "embedding-test"
+
     def est_joignable(self) -> bool:
         return False
 
@@ -111,6 +136,7 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
     app = FastAPI()
     app.state.chroma = chroma
     app.state.chargeur_fiches = chargeur
+    app.state.embeddings = embeddings
     app.state.indexation = indexation
     app.state.models_dir = tmp_path / "models"
     app.state.rendus_dir = tmp_path / "rendus"
@@ -140,6 +166,78 @@ def test_api_modele_existant_repond_200(client: TestClient):
     assert response.status_code == 200
     assert response.json()["id"] == ID_CHAISE
     assert response.json()["nom"] == "Chaise de bureau"
+
+
+def test_api_exporte_tous_les_modeles_avec_leurs_nouveaux_noms_et_descriptions(
+    client: TestClient,
+):
+    models_dir = client.app.state.models_dir
+    models_dir.mkdir(parents=True)
+    ids = [ID_CHAISE, "b4e2d6f8a1c30579", "c5f3e7a9b2d41680"]
+    sources = {}
+    for index, identifiant in enumerate(ids):
+        source = models_dir / f"{identifiant}.obj"
+        source.write_text(f"o modele-{index}", encoding="utf-8")
+        sources[identifiant] = source
+
+    (models_dir / "materiau.mtl").write_text("newmtl bois", encoding="utf-8")
+    (models_dir / "texture.png").write_bytes(b"texture")
+    modeles = [
+        {
+            "id": identifiant,
+            "nom": f"Nouveau modèle {index}",
+            "description": f"Description {index}",
+        }
+        for index, identifiant in enumerate(ids)
+    ]
+
+    response = client.post("/api/modeles/exporter", json={"modeles": modeles})
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        contenu = set(archive.namelist())
+        assert "Nouveau modèle 0_a3f1c2d4e5b60789/Nouveau modèle 0.obj" in contenu
+        assert "Nouveau modèle 0_a3f1c2d4e5b60789/materiau.mtl" in contenu
+        assert "Nouveau modèle 0_a3f1c2d4e5b60789/texture.png" in contenu
+        manifeste = json.loads(archive.read("modeles.json"))
+
+    assert len(manifeste["modeles"]) == len(ids)
+    assert manifeste["modeles"][0]["nom"] == "Nouveau modèle 0"
+    assert manifeste["modeles"][0]["description"] == "Description 0"
+    assert all(source.is_file() for source in sources.values())
+
+
+def test_api_refuse_export_partiel_ou_sans_fichier_modele(client: TestClient):
+    models_dir = client.app.state.models_dir
+    models_dir.mkdir(parents=True)
+    requete = {
+        "modeles": [
+            {"id": ID_CHAISE, "nom": "Chaise", "description": "Une chaise"},
+        ]
+    }
+
+    partiel = client.post("/api/modeles/exporter", json=requete)
+
+    assert partiel.status_code == 422
+    assert "exactement tous les modèles" in partiel.json()["detail"]
+
+    requete["modeles"] = [
+        {
+            "id": identifiant,
+            "nom": "Modèle",
+            "description": "Description",
+        }
+        for identifiant in [
+            ID_CHAISE,
+            "b4e2d6f8a1c30579",
+            "c5f3e7a9b2d41680",
+        ]
+    ]
+    sans_fichier = client.post("/api/modeles/exporter", json=requete)
+
+    assert sans_fichier.status_code == 422
+    assert "Aucun ZIP n'a été créé" in sans_fichier.json()["detail"]
 
 
 def test_api_retrouve_le_fichier_source_dans_le_manifeste(client: TestClient):
@@ -257,9 +355,15 @@ def test_api_importe_plusieurs_modeles_et_leurs_fichiers_associes(client: TestCl
     response = client.post(
         "/api/models/uploads",
         files=[
-            ("fichiers", ("atelier/chaise.obj", b"v 0 0 0", "application/octet-stream")),
+            (
+                "fichiers",
+                ("atelier/chaise.obj", b"v 0 0 0", "application/octet-stream"),
+            ),
             ("fichiers", ("atelier/chaise.mtl", b"newmtl bois", "text/plain")),
-            ("fichiers", ("atelier/maison.stl", b"solid maison", "application/octet-stream")),
+            (
+                "fichiers",
+                ("atelier/maison.stl", b"solid maison", "application/octet-stream"),
+            ),
         ],
     )
 
@@ -281,9 +385,13 @@ def test_api_importe_plusieurs_modeles_et_leurs_fichiers_associes(client: TestCl
     reponse_telechargement = client.get(f"/api/modeles/{id_chaise}/telecharger")
     assert reponse_telechargement.status_code == 200
     assert reponse_telechargement.content == b"v 0 0 0"
-    assert 'filename="chaise.obj"' in reponse_telechargement.headers["content-disposition"]
+    assert (
+        'filename="chaise.obj"' in reponse_telechargement.headers["content-disposition"]
+    )
     modele_indexe = next(
-        modele for modele in client.get("/api/models").json() if modele["id"] == id_chaise
+        modele
+        for modele in client.get("/api/models").json()
+        if modele["id"] == id_chaise
     )
     assert modele_indexe["metadonnees"]["date_creation"]
     assert donnees["importation"]["id"] == lot
@@ -340,11 +448,204 @@ def test_api_refuse_un_lot_sans_modele_3d(client: TestClient):
 
 
 def test_api_importation_inconnue_repond_404(client: TestClient):
-    assert client.get("/api/imports/import-00000000000000000000000000000000").status_code == 404
+    assert (
+        client.get("/api/imports/import-00000000000000000000000000000000").status_code
+        == 404
+    )
 
 
 def test_api_importation_refuse_un_identifiant_invalide(client: TestClient):
     assert client.get("/api/imports/identifiant-invalide").status_code == 404
+
+
+@pytest.mark.parametrize("statut", ["en_attente_traitement", "en_cours"])
+def test_api_demande_la_suppression_d_un_lot_en_attente_ou_actif(
+    client: TestClient, statut: str
+):
+    televersement = client.post(
+        "/api/models/uploads",
+        files=[
+            (
+                "fichiers",
+                ("atelier/chaise.obj", b"o chaise", "application/octet-stream"),
+            )
+        ],
+    )
+    donnees = televersement.json()
+    importation_id = donnees["importation"]["id"]
+    chemin_etat = client.app.state.models_dir / ".imports" / f"{importation_id}.json"
+    etat = json.loads(chemin_etat.read_text(encoding="utf-8"))
+    etat["statut"] = statut
+    chemin_etat.write_text(json.dumps(etat), encoding="utf-8")
+
+    response = client.delete(f"/api/imports/{importation_id}")
+    response_repetee = client.delete(f"/api/imports/{importation_id}")
+
+    assert response.status_code == 202
+    assert response.json()["suppression_demandee"] is True
+    assert response_repetee.status_code == 202
+    assert response_repetee.json()["suppression_demandee"] is True
+    assert (
+        client.app.state.models_dir / importation_id / "atelier" / "chaise.obj"
+    ).is_file()
+    assert importation_id in {item["id"] for item in client.get("/api/imports").json()}
+    action = client.app.state.models_dir / ".actions" / f"{importation_id}.delete"
+    assert json.loads(action.read_text(encoding="utf-8"))["modeles"]
+    etat["statut"] = "suppression_terminee"
+    etat["suppression_demandee"] = False
+    chemin_etat.write_text(json.dumps(etat), encoding="utf-8")
+    assert importation_id not in {
+        item["id"] for item in client.get("/api/imports").json()
+    }
+    assert (
+        client.get(f"/api/imports/{importation_id}").json()["statut"]
+        == "suppression_terminee"
+    )
+
+
+def test_api_sert_le_modele_et_ses_ressources_avant_creation_de_fiche(
+    client: TestClient,
+):
+    contenu_modele = b"mtllib chaise.mtl\no chaise\n"
+    contenu_materiaux = b"newmtl bois\nmap_Kd bois.png\n"
+    contenu_texture = b"image-texture"
+    televersement = client.post(
+        "/api/models/uploads",
+        files=[
+            (
+                "fichiers",
+                ("atelier/chaise.obj", contenu_modele, "application/octet-stream"),
+            ),
+            ("fichiers", ("atelier/chaise.mtl", contenu_materiaux, "text/plain")),
+            ("fichiers", ("atelier/bois.png", contenu_texture, "image/png")),
+        ],
+    )
+    donnees = televersement.json()
+    importation_id = donnees["importation"]["id"]
+    identifiant = donnees["modeles"][0]["id"]
+
+    fichier = client.get(f"/api/imports/{importation_id}/modeles/{identifiant}/fichier")
+    materiaux = client.get(
+        f"/api/imports/{importation_id}/modeles/{identifiant}/ressources/chaise.mtl"
+    )
+    texture = client.get(
+        f"/api/imports/{importation_id}/modeles/{identifiant}/ressources/bois.png"
+    )
+
+    assert fichier.status_code == 200
+    assert fichier.content == contenu_modele
+    assert materiaux.status_code == 200
+    assert materiaux.content == contenu_materiaux
+    assert texture.status_code == 200
+    assert texture.content == contenu_texture
+    assert client.app.state.chargeur_fiches.obtenir(identifiant) is None
+
+
+def test_api_programme_une_analyse_approfondie_apres_echec_vlm(client: TestClient):
+    televersement = client.post(
+        "/api/models/uploads",
+        files=[
+            (
+                "fichiers",
+                ("atelier/chaise.obj", b"o chaise", "application/octet-stream"),
+            )
+        ],
+    )
+    donnees = televersement.json()
+    importation_id = donnees["importation"]["id"]
+    identifiant = donnees["modeles"][0]["id"]
+    _marquer_echec_vlm(client, importation_id, identifiant, "modele_non_identifiable")
+
+    response = client.post(
+        f"/api/imports/{importation_id}/modeles/{identifiant}/analyse-approfondie"
+    )
+
+    assert response.status_code == 202
+    assert identifiant in response.json()["actions_en_cours"]
+    assert identifiant in response.json()["analyses_approfondies_effectuees"]
+    assert identifiant in response.json()["etapes"][2]["codes_erreur"]
+    action = client.app.state.models_dir / ".actions" / f"{identifiant}.deep"
+    assert action.read_text(encoding="utf-8") == importation_id
+    nouvelle_tentative = client.post(
+        f"/api/imports/{importation_id}/modeles/{identifiant}/analyse-approfondie"
+    )
+    assert nouvelle_tentative.status_code == 409
+
+
+def test_api_enregistre_et_indexe_une_description_manuelle(client: TestClient):
+    televersement = client.post(
+        "/api/models/uploads",
+        files=[
+            (
+                "fichiers",
+                ("atelier/chaise.obj", b"o chaise", "application/octet-stream"),
+            )
+        ],
+    )
+    donnees = televersement.json()
+    importation_id = donnees["importation"]["id"]
+    identifiant = donnees["modeles"][0]["id"]
+    _marquer_echec_vlm(
+        client, importation_id, identifiant, "description_vlm_impossible"
+    )
+
+    response = client.post(
+        f"/api/imports/{importation_id}/modeles/{identifiant}/description-manuelle",
+        json={
+            "titre": "Chaise basse",
+            "description": "Une chaise basse en bois avec quatre pieds.",
+            "categorie": "mobilier",
+            "mots_cles": ["chaise", "bois"],
+            "etat": "intact",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["statut"] == "en_attente_traitement"
+    fiche_path = client.app.state.chargeur_fiches.dossier / f"{identifiant}.json"
+    fiche = json.loads(fiche_path.read_text(encoding="utf-8"))
+    assert fiche["mode_description"] == "manuelle"
+    assert fiche["par_vue"] == []
+    assert identifiant in client.app.state.chroma.lister_identifiants()
+
+    detail = client.get(f"/api/modeles/{identifiant}")
+    assert detail.status_code == 200
+    assert detail.json()["mode_description"] == "manuelle"
+
+
+def test_api_permet_la_saisie_manuelle_apres_echec_de_synthese_llm(
+    client: TestClient,
+):
+    televersement = client.post(
+        "/api/models/uploads",
+        files=[
+            (
+                "fichiers",
+                ("atelier/chaise.obj", b"o chaise", "application/octet-stream"),
+            )
+        ],
+    )
+    donnees = televersement.json()
+    importation_id = donnees["importation"]["id"]
+    identifiant = donnees["modeles"][0]["id"]
+    _marquer_echec_etape(
+        client, importation_id, identifiant, "lot-b-llm", "erreur_technique"
+    )
+
+    response = client.post(
+        f"/api/imports/{importation_id}/modeles/{identifiant}/description-manuelle",
+        json={
+            "titre": "Chaise basse",
+            "description": "Une chaise basse en bois avec quatre pieds.",
+            "categorie": "mobilier",
+            "mots_cles": ["chaise", "bois"],
+            "etat": "intact",
+        },
+    )
+
+    assert response.status_code == 200
+    fiche_path = client.app.state.chargeur_fiches.dossier / f"{identifiant}.json"
+    assert fiche_path.is_file()
 
 
 def test_api_supprime_le_modele_et_ses_rendus_persistes(client: TestClient):
@@ -361,7 +662,9 @@ def test_api_supprime_le_modele_et_ses_rendus_persistes(client: TestClient):
 
     assert response.status_code == 204
     assert not source.exists()
-    assert not (client.app.state.chargeur_fiches.dossier / f"{identifiant}.json").exists()
+    assert not (
+        client.app.state.chargeur_fiches.dossier / f"{identifiant}.json"
+    ).exists()
     assert not dossier_rendus.exists()
     assert identifiant not in client.app.state.chroma.lister_identifiants()
     assert identifiant not in {
@@ -375,8 +678,14 @@ def test_api_supprime_source_d_un_modele_importe_sans_supprimer_ses_voisins(
     response = client.post(
         "/api/models/uploads",
         files=[
-            ("fichiers", ("atelier/chaise.obj", b"v 0 0 0", "application/octet-stream")),
-            ("fichiers", ("atelier/maison.stl", b"solid maison", "application/octet-stream")),
+            (
+                "fichiers",
+                ("atelier/chaise.obj", b"v 0 0 0", "application/octet-stream"),
+            ),
+            (
+                "fichiers",
+                ("atelier/maison.stl", b"solid maison", "application/octet-stream"),
+            ),
         ],
     )
     modeles = response.json()["modeles"]
@@ -403,7 +712,9 @@ def test_api_supprime_source_d_un_modele_importe_sans_supprimer_ses_voisins(
 def test_api_refuse_un_zip_invalide_sans_ecrire_de_fichier(client: TestClient):
     response = client.post(
         "/api/models/uploads",
-        files=[("fichiers", ("modele.zip", b"ceci n'est pas un zip", "application/zip"))],
+        files=[
+            ("fichiers", ("modele.zip", b"ceci n'est pas un zip", "application/zip"))
+        ],
     )
 
     assert response.status_code == 400
@@ -425,13 +736,17 @@ def test_api_refuse_une_archive_qui_tente_de_sortir_du_dossier(client: TestClien
     assert list(client.app.state.models_dir.iterdir()) == []
 
 
-def test_api_upload_range_le_fichier_sous_son_futur_id_modele(client: TestClient, tmp_path: Path):
+def test_api_upload_range_le_fichier_sous_son_futur_id_modele(
+    client: TestClient, tmp_path: Path
+):
     import hashlib
 
     contenu = b"o cube\nv 0 0 0\n"
     id_attendu = hashlib.sha256(contenu).hexdigest()[:16]
 
-    reponse = client.post("/api/models/upload", files={"fichier": ("Mon_Cube.obj", contenu)})
+    reponse = client.post(
+        "/api/models/upload", files={"fichier": ("Mon_Cube.obj", contenu)}
+    )
 
     assert reponse.status_code == 201
     # Même identifiant que celui que les Lots A et B donneront au modèle : la page
@@ -439,18 +754,28 @@ def test_api_upload_range_le_fichier_sous_son_futur_id_modele(client: TestClient
     assert reponse.json()["id"] == id_attendu
     assert reponse.json()["nom"] == "Mon Cube"
     # Aucun fichier temporaire ne reste : la surveillance ne lit jamais un fichier à moitié écrit
-    assert sorted(p.name for p in (tmp_path / "models").iterdir()) == [f"{id_attendu}.obj"]
+    assert sorted(p.name for p in (tmp_path / "models").iterdir()) == [
+        f"{id_attendu}.obj"
+    ]
     assert (tmp_path / "models" / f"{id_attendu}.obj").read_bytes() == contenu
 
 
-def test_api_import_groupe_donne_le_futur_id_modele_de_chaque_modele(client: TestClient):
+def test_api_import_groupe_donne_le_futur_id_modele_de_chaque_modele(
+    client: TestClient,
+):
     import hashlib
 
     response = client.post(
         "/api/models/uploads",
         files=[
-            ("fichiers", ("atelier/chaise.obj", b"v 0 0 0", "application/octet-stream")),
-            ("fichiers", ("atelier/maison.stl", b"solid maison", "application/octet-stream")),
+            (
+                "fichiers",
+                ("atelier/chaise.obj", b"v 0 0 0", "application/octet-stream"),
+            ),
+            (
+                "fichiers",
+                ("atelier/maison.stl", b"solid maison", "application/octet-stream"),
+            ),
         ],
     )
 
@@ -461,7 +786,10 @@ def test_api_import_groupe_donne_le_futur_id_modele_de_chaque_modele(client: Tes
         hashlib.sha256(b"v 0 0 0").hexdigest()[:16],
         hashlib.sha256(b"solid maison").hexdigest()[:16],
     ]
-    assert resultat["importation"]["id"] == resultat["modeles"][0]["metadonnees"]["lot_import"]
+    assert (
+        resultat["importation"]["id"]
+        == resultat["modeles"][0]["metadonnees"]["lot_import"]
+    )
     assert resultat["importation"]["statut"] == "en_attente_traitement"
     # Le dossier temporaire (caché, ignoré par la surveillance) a disparu
     assert sorted(
@@ -486,11 +814,15 @@ def test_api_une_archive_zip_n_est_limitee_que_par_la_taille_d_un_import(
 
     accepte = client.post(
         "/api/models/uploads",
-        files=[("fichiers", ("tonneau.zip", contenu_zip.getvalue(), "application/zip"))],
+        files=[
+            ("fichiers", ("tonneau.zip", contenu_zip.getvalue(), "application/zip"))
+        ],
     )
     refuse = client.post(
         "/api/models/uploads",
-        files=[("fichiers", ("gros.obj", b"v 0 0 0\n" * 50, "application/octet-stream"))],
+        files=[
+            ("fichiers", ("gros.obj", b"v 0 0 0\n" * 50, "application/octet-stream"))
+        ],
     )
 
     assert accepte.status_code == 201
@@ -498,7 +830,9 @@ def test_api_une_archive_zip_n_est_limitee_que_par_la_taille_d_un_import(
     assert "gros.obj" in refuse.json()["detail"]
 
 
-def test_api_sert_la_vignette_et_les_vues_rendues_par_le_lot_a(client: TestClient, tmp_path: Path):
+def test_api_sert_la_vignette_et_les_vues_rendues_par_le_lot_a(
+    client: TestClient, tmp_path: Path
+):
     # Aperçu de tout modèle, quel que soit son format : ce que Blender a rendu (Lot A)
     dossier = tmp_path / "rendus" / ID_CHAISE
     dossier.mkdir(parents=True)
@@ -514,6 +848,11 @@ def test_api_sert_la_vignette_et_les_vues_rendues_par_le_lot_a(client: TestClien
     # Vue de la fiche sans image rendue
     assert client.get(f"/api/modeles/{ID_CHAISE}/images/droite").status_code == 404
     # Nom hors fiche : refusé sans toucher au disque (seuls vignette et les vues sont servis)
-    assert client.get(f"/api/modeles/{ID_CHAISE}/images/manifeste_rendu").status_code == 404
+    assert (
+        client.get(f"/api/modeles/{ID_CHAISE}/images/manifeste_rendu").status_code
+        == 404
+    )
     # Modèle inconnu
-    assert client.get("/api/modeles/ffffffffffffffff/images/vignette").status_code == 404
+    assert (
+        client.get("/api/modeles/ffffffffffffffff/images/vignette").status_code == 404
+    )

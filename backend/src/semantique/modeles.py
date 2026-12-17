@@ -23,6 +23,7 @@ class SortieVueVlm(BaseModel):
     elements_visibles: list[MotCle] = Field(min_length=1, max_length=20)  # ex : dossier, roulette
     couleurs: list[MotCle] = Field(max_length=10)
     materiaux: list[MotCle] = Field(max_length=10)
+    identifiable: bool  # vrai si la vue permet d'identifier le type d'objet
 
 
 class SortieFusionLlm(BaseModel):

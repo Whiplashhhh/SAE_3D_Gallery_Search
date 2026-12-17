@@ -31,6 +31,7 @@ def sortie_vue(description, couleurs):
         "elements_visibles": ["assise"],
         "couleurs": couleurs,
         "materiaux": ["tissu"],
+        "identifiable": True,
     })
 
 

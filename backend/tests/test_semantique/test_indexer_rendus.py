@@ -21,6 +21,7 @@ SORTIE_VUE = json.dumps({
     "elements_visibles": ["assise"],
     "couleurs": ["rouge"],
     "materiaux": ["tissu"],
+    "identifiable": True,
 })
 
 FUSION = json.dumps({

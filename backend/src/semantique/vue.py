@@ -34,6 +34,10 @@ class DescriptionImpossible(Exception):
     """Le VLM n'a donné aucune réponse valide après toutes les tentatives."""
 
 
+class ModeleNonIdentifiable(DescriptionImpossible):
+    """Aucune vue ne permet au VLM de reconnaître le type général du modèle."""
+
+
 def motif_refus(erreur: Exception) -> str:
     """Pourquoi une réponse de modèle est refusée, pour le journal."""
     return (
@@ -116,14 +120,18 @@ async def decrire_vue_async(
     client: AsyncClientOllama,
     *,
     id_modele: str | None = None,
+    couleurs_artificielles: bool = False,
     config: Config | None = None,
     on_usage: Callable[[StatistiquesTokens], None] | None = None,
 ) -> SortieVueVlm:
     """Décrit une vue avec une requête Ollama non bloquante."""
     config = config or obtenir_config()
     chemin_png = Path(chemin_png)
+    prompt = PROMPT_VUE + (
+        PROMPT_VUE_COULEURS_ARTIFICIELLES if couleurs_artificielles else ""
+    )
     messages = [
-        {"role": "system", "content": PROMPT_VUE},
+        {"role": "system", "content": prompt},
         {"role": "user", "content": "Décris cette vue."},
     ]
 
@@ -137,7 +145,10 @@ async def decrire_vue_async(
             )
             if on_usage is not None:
                 on_usage(statistiques)
-            return SortieVueVlm.model_validate_json(texte)
+            sortie = SortieVueVlm.model_validate_json(texte)
+            if couleurs_artificielles:
+                return sortie.model_copy(update={"couleurs": []})
+            return sortie
         except (ValidationError, ReponseVide) as erreur:
             journaliser(
                 config.chemin_journal,
