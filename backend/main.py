@@ -15,6 +15,7 @@ from src.recherche.router import router as recherche_router
 from src.recherche.service_chroma import ServiceChroma
 from src.recherche.service_indexation import ServiceIndexation
 from src.recherche.service_recherche import ServiceRecherche
+from src.recherche.suivi_televersements import SuiviTeleversementsMiddleware
 
 configuration = obtenir_config()
 # Mêmes dossiers que les Lots A et B : les chemins relatifs du .env partent de la racine du dépôt.
@@ -72,6 +73,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(SuiviTeleversementsMiddleware)
 
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
 chroma = ServiceChroma(VECTOR_STORE_DIR)

@@ -74,6 +74,15 @@ export interface ImportationProgression {
   analyses_approfondies_effectuees: string[]
 }
 
+export interface TeleversementPartage {
+  id: string
+  nombre_fichiers: number
+  octets_recus: number
+  octets_total: number
+  statut: 'envoi' | 'preparation' | 'echec'
+  mis_a_jour: string
+}
+
 export interface DescriptionManuelle {
   titre: string
   description: string
@@ -196,6 +205,7 @@ export async function uploadModels(
   onProgress?: (percentage: number) => void,
 ): Promise<ImportationReponse> {
   const formData = new FormData()
+  const uploadId = crypto.randomUUID()
   files.forEach((file) => {
     formData.append('fichiers', file, file.webkitRelativePath || file.name)
   })
@@ -203,6 +213,8 @@ export async function uploadModels(
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest()
     request.open('POST', '/api/models/uploads')
+    request.setRequestHeader('X-Upload-ID', uploadId)
+    request.setRequestHeader('X-Upload-Files', String(files.length))
     request.upload.addEventListener('progress', (event) => {
       if (event.lengthComputable && onProgress) {
         onProgress(Math.round((event.loaded / event.total) * 100))
@@ -251,6 +263,11 @@ export async function uploadModels(
     request.addEventListener('abort', () => reject(new Error("L'import a été interrompu.")))
     request.send(formData)
   })
+}
+
+/** Retourne les transferts que tous les clients doivent afficher en temps réel. */
+export async function listSharedUploads(): Promise<TeleversementPartage[]> {
+  return request<TeleversementPartage[]>('/api/televersements/actifs')
 }
 
 /** Récupère les importations persistées pour afficher leur état sur l'accueil. */

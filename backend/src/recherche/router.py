@@ -46,6 +46,7 @@ from .chargeur_fiches import ChargeurFiches
 from .service_chroma import ServiceChroma
 from .service_indexation import ServiceIndexation
 from .service_recherche import ServiceRecherche
+from .suivi_televersements import TeleversementPartage, lister_televersements_actifs
 
 router = APIRouter(tags=["recherche"])
 logger = logging.getLogger(__name__)
@@ -524,6 +525,17 @@ def _terminer_modele_manuellement(
 def get_indexation(request: Request) -> ServiceIndexation:
     """Fournit le service qui maintient l'index vectoriel."""
     return request.app.state.indexation
+
+
+@router.get(
+    "/televersements/actifs",
+    response_model=list[TeleversementPartage],
+)
+def televersements_actifs(
+    models_dir: Annotated[Path, Depends(get_models_dir)],
+):
+    """Liste les transferts visibles par tous les clients de la galerie."""
+    return lister_televersements_actifs(models_dir)
 
 
 def fiche_info(fiche: FicheModele) -> ModeleInfo:
