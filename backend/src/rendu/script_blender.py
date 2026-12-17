@@ -40,10 +40,13 @@ def main(argv: list[str]) -> None:
     maillages = [obj for obj in importes if obj.type == "MESH"]
     scene_blender.relier_textures(arguments.chemin_modele, maillages)
 
-    # Un modèle texturé garde ses matériaux d'origine ; sinon une couleur vive par pièce
-    couleurs_artificielles = not scene_blender.a_des_textures(maillages)
+    # Un modèle texturé, ou qui a au moins une vraie couleur, garde ses matériaux
+    # d'origine ; sinon une couleur vive par pièce
+    couleurs_artificielles = not (
+        scene_blender.a_des_textures(maillages) or scene_blender.a_des_couleurs(maillages)
+    )
     if not couleurs_artificielles:
-        print("Textures d'origine conservées")
+        print("Couleurs d'origine conservées")
     else:
         maillages = scene_blender.separer_pieces(importes)
         scene_blender.colorer_pieces(maillages)

@@ -13,6 +13,7 @@ import os
 import bpy
 import mathutils
 
+from rendu.couleurs import a_une_couleur_propre
 from rendu.normalisation import TAILLE_CIBLE, boite_englobante, facteur_echelle
 from rendu.textures import dossier_racine_modele, indexer_images, retrouver_image
 from rendu.vues import VueCamera, distance_camera, position_camera, rotation_camera
@@ -152,6 +153,63 @@ def a_des_textures(maillages: list) -> bool:
                     continue
                 images = _images_en_amont(noeud.inputs[entree], set())
                 if any(_image_disponible(image) for image in images):
+                    return True
+    return False
+
+
+NOEUDS_COULEUR_SOMMET = ("VERTEX_COLOR", "ATTRIBUTE")
+"""Nœuds qui lisent une couleur par sommet (COLOR_0 d'un glTF, par exemple)."""
+
+ECHANTILLON_SOMMETS = 10_000
+"""Couleurs par sommet lues au plus, par attribut : assez pour voir si elles sont grises."""
+
+
+def _couleurs_sommets(obj) -> list:
+    """Échantillon des couleurs par sommet du maillage, tous attributs confondus."""
+    couleurs = []
+    for attribut in obj.data.color_attributes:
+        nombre = len(attribut.data)
+        valeurs = [0.0] * (4 * nombre)
+        attribut.data.foreach_get("color", valeurs)
+        pas = max(1, nombre // ECHANTILLON_SOMMETS)
+        couleurs.extend(tuple(valeurs[4 * i : 4 * i + 3]) for i in range(0, nombre, pas))
+    return couleurs
+
+
+def _couleurs_en_amont(prise, obj, deja_vus: set) -> list:
+    """Couleurs qui alimentent une entrée de nœud : valeur fixe, nœud RGB ou couleur par sommet."""
+    if not prise.links:
+        return [tuple(prise.default_value)] if prise.type == "RGBA" else []
+    couleurs = []
+    for lien in prise.links:
+        noeud = lien.from_node
+        if noeud in deja_vus:
+            continue
+        deja_vus.add(noeud)
+        if noeud.type == "RGB":
+            couleurs.append(tuple(noeud.outputs[0].default_value))
+        elif noeud.type in NOEUDS_COULEUR_SOMMET:
+            couleurs.extend(_couleurs_sommets(obj))
+        for entree in noeud.inputs:
+            couleurs.extend(_couleurs_en_amont(entree, obj, deja_vus))
+    return couleurs
+
+
+def a_des_couleurs(maillages: list) -> bool:
+    """Vrai si un matériau porte une vraie couleur sans image : Kd d'un .mtl,
+    baseColorFactor ou COLOR_0 d'un glTF, couleur diffuse d'un FBX...
+
+    Le gris clair et le blanc que les importeurs mettent par défaut ne comptent pas.
+    """
+    for obj in maillages:
+        for materiau in obj.data.materials:
+            if not materiau or not materiau.use_nodes:
+                continue
+            for noeud in materiau.node_tree.nodes:
+                entree = ENTREES_COULEUR.get(noeud.type)
+                if entree is None:
+                    continue
+                if a_une_couleur_propre(_couleurs_en_amont(noeud.inputs[entree], obj, set())):
                     return True
     return False
 

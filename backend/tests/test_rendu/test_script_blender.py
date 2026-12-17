@@ -81,3 +81,35 @@ def test_rendu_reel_deux_puis_quatre_vues(tmp_path):
     assert quatre.nombre_vues == 4
     for vue in quatre.vues:
         assert _taille_png(tmp_path / vue.chemin) == (64, 64)
+
+
+MTL = """\
+newmtl matiere
+Kd {r} {g} {b}
+"""
+
+
+@pytest.mark.parametrize(
+    ("kd", "artificielles"),
+    [
+        ((1.0, 0.0, 0.0), False),  # une vraie couleur, sans texture : modèle gardé tel quel
+        ((0.8, 0.8, 0.8), True),  # gris par défaut : palette
+    ],
+)
+def test_rendu_reel_couleur_sans_texture(tmp_path, kd, artificielles):
+    dossier = tmp_path / "donnees" / "modeles"
+    dossier.mkdir(parents=True)
+    (dossier / "cubes.mtl").write_text(MTL.format(r=kd[0], g=kd[1], b=kd[2]))
+    modele = dossier / "cubes.obj"
+    modele.write_text("mtllib cubes.mtl\nusemtl matiere\n" + CUBES_OBJ)
+
+    manifeste = rendre_modele(
+        modele,
+        2,
+        racine=tmp_path,
+        dossier_rendus=Path("donnees/rendus"),
+        blender_bin=BLENDER,
+        resolution=64,
+        resolution_vignette=0,
+    )
+    assert manifeste.couleurs_artificielles is artificielles
