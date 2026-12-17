@@ -261,6 +261,68 @@ def _sauvegarder_importation(
         raise
 
 
+def _supprimer_source_importee(identifiant: str, models_dir: Path) -> None:
+    """Retire un modèle importé des sources persistées et de son suivi d'import."""
+    _sources_importees(models_dir)
+    for chemin_sources in models_dir.glob("import-*/.sources.json"):
+        sources = json.loads(chemin_sources.read_text(encoding="utf-8"))
+        source = sources.pop(identifiant, None)
+        if source is None:
+            continue
+
+        dossier_lot = chemin_sources.parent
+        fichier_source = _chemin_persistant(models_dir, source["fichier_source"])
+        if fichier_source is not None:
+            fichier_source.unlink()
+
+        archive_relative = source.get("fichier_archive")
+        if archive_relative and not any(
+            item.get("fichier_archive") == archive_relative
+            for item in sources.values()
+        ):
+            archive = _chemin_persistant(models_dir, archive_relative)
+            if archive is not None:
+                archive.unlink()
+
+        _sauvegarder_sources_importees(dossier_lot, sources)
+        chemin_suivi = models_dir / ".imports" / f"{dossier_lot.name}.json"
+        if sources:
+            if chemin_suivi.is_file():
+                importation = ImportationProgression.model_validate_json(
+                    chemin_suivi.read_text(encoding="utf-8")
+                )
+                chemin_relatif = PurePosixPath(source["fichier_source"]).relative_to(
+                    dossier_lot.name
+                ).as_posix()
+                importation.fichiers_modeles = [
+                    fichier
+                    for fichier in importation.fichiers_modeles
+                    if fichier != chemin_relatif
+                ]
+                importation.nombre_modeles = len(sources)
+                for etape in importation.etapes:
+                    etape.modeles_termines = [
+                        modele
+                        for modele in etape.modeles_termines
+                        if modele != identifiant
+                    ]
+                    etape.nombre_modeles_total = len(sources)
+                    etape.nombre_modeles_termines = len(etape.modeles_termines)
+                _sauvegarder_importation(importation, models_dir)
+        else:
+            shutil.rmtree(dossier_lot)
+            chemin_suivi.unlink(missing_ok=True)
+
+        if fichier_source is not None:
+            dossier = fichier_source.parent
+            while dossier != dossier_lot and dossier.is_dir():
+                try:
+                    dossier.rmdir()
+                except OSError:
+                    break
+                dossier = dossier.parent
+
+
 def _charger_importations(models_dir: Path) -> list[ImportationProgression]:
     repertoire = _repertoire_imports(models_dir)
     if not repertoire.exists():
@@ -762,18 +824,22 @@ def delete_modele(
     chargeur: Annotated[ChargeurFiches, Depends(get_chargeur_fiches)],
     indexation: Annotated[ServiceIndexation, Depends(get_indexation)],
     models_dir: Annotated[Path, Depends(get_models_dir)],
+    rendus_dir: Annotated[Path, Depends(get_rendus_dir)],
 ):
-    """Supprime un modèle de l'index, de ses fiches puis des fichiers associés."""
+    """Supprime un modèle de l'index, de ses fiches, sources et rendus."""
     if chargeur.obtenir(id) is None:
         raise HTTPException(status_code=404, detail="modèle introuvable")
+
+    _supprimer_source_importee(id, models_dir)
+    for fichier in models_dir.glob(f"{id}.*"):
+        fichier.unlink()
+    dossier_rendus = rendus_dir / id
+    if dossier_rendus.is_dir():
+        shutil.rmtree(dossier_rendus)
 
     indexation.supprimer(id)
     if not chargeur.supprimer(id):
         raise HTTPException(status_code=500, detail="Impossible de supprimer la fiche.")
-
-    for fichier in models_dir.glob(f"{id}.*"):
-        fichier.unlink()
-
 
 @router.get("/stats", response_model=StatsReponse)
 def stats(

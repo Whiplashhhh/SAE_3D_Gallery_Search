@@ -111,6 +111,7 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
     app = FastAPI()
     app.state.chroma = chroma
     app.state.chargeur_fiches = chargeur
+    app.state.indexation = indexation
     app.state.models_dir = tmp_path / "models"
     app.state.rendus_dir = tmp_path / "rendus"
     app.state.project_root = tmp_path
@@ -344,6 +345,59 @@ def test_api_importation_inconnue_repond_404(client: TestClient):
 
 def test_api_importation_refuse_un_identifiant_invalide(client: TestClient):
     assert client.get("/api/imports/identifiant-invalide").status_code == 404
+
+
+def test_api_supprime_le_modele_et_ses_rendus_persistes(client: TestClient):
+    identifiant = "b4e2d6f8a1c30579"
+    client.app.state.models_dir.mkdir(parents=True, exist_ok=True)
+    source = client.app.state.models_dir / f"{identifiant}.glb"
+    source.write_bytes(b"modele 3D")
+    dossier_rendus = client.app.state.rendus_dir / identifiant
+    dossier_rendus.mkdir(parents=True)
+    _ecrire_manifeste_source(client, identifiant, source)
+    (dossier_rendus / "vignette.png").write_bytes(b"image")
+
+    response = client.delete(f"/api/modeles/{identifiant}")
+
+    assert response.status_code == 204
+    assert not source.exists()
+    assert not (client.app.state.chargeur_fiches.dossier / f"{identifiant}.json").exists()
+    assert not dossier_rendus.exists()
+    assert identifiant not in client.app.state.chroma.lister_identifiants()
+    assert identifiant not in {
+        modele["id"] for modele in client.get("/api/models").json()
+    }
+
+
+def test_api_supprime_source_d_un_modele_importe_sans_supprimer_ses_voisins(
+    client: TestClient,
+):
+    response = client.post(
+        "/api/models/uploads",
+        files=[
+            ("fichiers", ("atelier/chaise.obj", b"v 0 0 0", "application/octet-stream")),
+            ("fichiers", ("atelier/maison.stl", b"solid maison", "application/octet-stream")),
+        ],
+    )
+    modeles = response.json()["modeles"]
+    id_chaise = modeles[0]["id"]
+    id_maison = modeles[1]["id"]
+    _ajouter_fiche_indexee(client, id_chaise)
+    dossier_lot = client.app.state.models_dir / modeles[0]["metadonnees"]["lot_import"]
+    sources_path = dossier_lot / ".sources.json"
+    source_chaise = dossier_lot / "atelier" / "chaise.obj"
+    source_maison = dossier_lot / "atelier" / "maison.stl"
+
+    suppression = client.delete(f"/api/modeles/{id_chaise}")
+
+    assert suppression.status_code == 204
+    assert not source_chaise.exists()
+    assert source_maison.is_file()
+    assert id_chaise not in json.loads(sources_path.read_text(encoding="utf-8"))
+    assert id_maison in json.loads(sources_path.read_text(encoding="utf-8"))
+    suivi = client.get(f"/api/imports/{dossier_lot.name}").json()
+    assert suivi["nombre_modeles"] == 1
+    assert suivi["fichiers_modeles"] == ["atelier/maison.stl"]
 
 
 def test_api_refuse_un_zip_invalide_sans_ecrire_de_fichier(client: TestClient):

@@ -98,6 +98,16 @@
   color: #536cdb;
 }
 
+.step-indicator-running {
+  animation: indexation-spinner-rotation 900ms linear infinite;
+}
+
+@keyframes indexation-spinner-rotation {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .step-echec .step-indicator {
   border-color: #ae4c58;
   color: #fff;
@@ -170,5 +180,11 @@
   .step-heading {
     flex-direction: column;
     gap: 3px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .step-indicator-running {
+    animation: none;
   }
 }

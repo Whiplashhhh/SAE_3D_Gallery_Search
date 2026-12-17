@@ -83,8 +83,18 @@ function formaterDuree(dureeMs: number) {
 
         <ol class="indexation-steps">
           <li v-for="etape in importation.etapes" :key="etape.id" :class="`step-${etape.statut}`">
-            <span class="step-indicator" aria-hidden="true">
-              {{ etape.statut === 'terminee' ? '✓' : etape.statut === 'en_attente' ? '◷' : '·' }}
+            <span
+              class="step-indicator"
+              :class="{ 'step-indicator-running': etape.statut === 'en_cours' }"
+              aria-hidden="true"
+            >
+              {{
+                etape.statut === 'terminee'
+                  ? '✓'
+                  : etape.statut === 'en_attente' || etape.statut === 'en_cours'
+                    ? '◷'
+                    : '·'
+              }}
             </span>
             <div class="step-content">
               <div class="step-heading">
