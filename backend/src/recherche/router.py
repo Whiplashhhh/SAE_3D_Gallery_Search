@@ -636,6 +636,38 @@ async def upload_model(
     )
 
 
+async def _publier_repertoire_import(source: Path, destination: Path) -> None:
+    """Publie le lot complet, en réessayant si le volume verrouille brièvement le renommage."""
+    for tentative in range(3):
+        try:
+            source.replace(destination)
+            return
+        except PermissionError as erreur:
+            if tentative == 2:
+                logger.exception(
+                    "Accès refusé lors de la publication de l'import %s.",
+                    destination.name,
+                )
+                raise HTTPException(
+                    status_code=503,
+                    detail=(
+                        "Impossible de finaliser l’import : accès refusé au dossier "
+                        "des modèles. Vérifiez ses permissions ou fermez le programme "
+                        "qui pourrait le verrouiller, puis réessayez."
+                    ),
+                ) from erreur
+            await asyncio.sleep(0.1 * (tentative + 1))
+        except OSError as erreur:
+            logger.exception(
+                "Impossible de publier le dossier d'import %s.",
+                destination.name,
+            )
+            raise HTTPException(
+                status_code=500,
+                detail="Impossible de finaliser l’import dans le dossier des modèles.",
+            ) from erreur
+
+
 @router.post("/models/uploads", response_model=ImportationReponse, status_code=201)
 async def upload_models(
     fichiers: Annotated[list[UploadFile], File(...)],
@@ -644,11 +676,6 @@ async def upload_models(
     """Enregistre un lot de modèles et ressources, ou les modèles d'archives ZIP."""
     if not fichiers:
         raise HTTPException(status_code=400, detail="Sélectionnez au moins un fichier.")
-    if len(fichiers) > 250:
-        raise HTTPException(
-            status_code=413,
-            detail="Un import ne peut pas contenir plus de 250 fichiers.",
-        )
 
     debut_importation = perf_counter()
     models_dir.mkdir(parents=True, exist_ok=True)
@@ -656,6 +683,10 @@ async def upload_models(
     noms_vus: set[str] = set()
     budget_decompression = [0]
     archives: list[tuple[PurePosixPath, PurePosixPath]] = []
+    fichiers_ignores = [
+        f"{fichier.filename or 'Fichier sans nom'} : limite de 250 fichiers par import."
+        for fichier in fichiers[250:]
+    ]
 
     # Dossier temporaire caché : la surveillance des Lots A et B ignore les dossiers cachés,
     # elle ne voit le lot qu'une fois déplacé, complet, sous son nom définitif
@@ -664,64 +695,100 @@ async def upload_models(
         contenu = dossier_temporaire / "contenu"
         contenu.mkdir()
 
-        for fichier in fichiers:
-            chemin_relatif = _chemin_upload(fichier.filename or "")
+        for fichier in fichiers[:250]:
+            nom_fichier = fichier.filename or "Fichier sans nom"
+            try:
+                chemin_relatif = _chemin_upload(fichier.filename or "")
+            except HTTPException as erreur:
+                fichiers_ignores.append(f"{nom_fichier} : {erreur.detail}")
+                continue
+
             extension = chemin_relatif.suffix.lower()
             if extension not in FORMATS_IMPORT_ACCEPTES:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Format non pris en charge : {extension or 'sans extension'}.",
+                fichiers_ignores.append(
+                    f"{nom_fichier} : format non pris en charge "
+                    f"({extension or 'sans extension'})."
                 )
+                continue
 
             cle_nom = chemin_relatif.as_posix().casefold()
             if cle_nom in noms_vus:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Le fichier « {chemin_relatif.name} » est sélectionné plusieurs fois.",
+                fichiers_ignores.append(
+                    f"{nom_fichier} : ce chemin est sélectionné plusieurs fois."
                 )
+                continue
             noms_vus.add(cle_nom)
 
             # Une archive regroupe un modèle et ses ressources : seule la limite de l'import
             # entier s'y applique, celle d'un fichier isolé la rendrait inutilisable
             limite = TAILLE_MAX_IMPORT if extension == ".zip" else TAILLE_MAX_MODELE
+            if fichier.size is not None and fichier.size > limite:
+                fichiers_ignores.append(
+                    f"{nom_fichier} : dépasse la limite de "
+                    f"{limite // (1024 * 1024)} Mio."
+                )
+                continue
             donnees = await fichier.read(limite + 1)
             if len(donnees) > limite:
-                raise HTTPException(
-                    status_code=413,
-                    detail=f"Le fichier « {chemin_relatif.name} » dépasse {limite // (1024 * 1024)} Mo.",
+                fichiers_ignores.append(
+                    f"{nom_fichier} : dépasse la limite de "
+                    f"{limite // (1024 * 1024)} Mio."
                 )
+                continue
             taille_lot += len(donnees)
             if taille_lot > TAILLE_MAX_IMPORT:
-                raise HTTPException(
-                    status_code=413, detail="Un import ne peut pas dépasser 200 Mo."
+                taille_lot -= len(donnees)
+                fichiers_ignores.append(
+                    f"{nom_fichier} : dépasse la limite de 200 Mio par lot."
                 )
+                continue
 
             destination = contenu.joinpath(*chemin_relatif.parts)
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(donnees)
 
             if extension == ".zip":
+                archives_imbriquees_ignorees: list[str] = []
+                budget_avant_archive = budget_decompression[0]
                 dossier_extrait = FileHandler.unzip_folder(
                     str(destination),
                     _budget_decompression=budget_decompression,
+                    _archives_ignorees=archives_imbriquees_ignorees,
                 )
                 if dossier_extrait is None:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"L’archive « {chemin_relatif.name} » est invalide ou trop volumineuse.",
+                    destination.unlink(missing_ok=True)
+                    taille_lot -= len(donnees)
+                    fichiers_ignores.append(
+                        f"{nom_fichier} : archive invalide, protégée ou trop volumineuse "
+                        "après décompression."
                     )
+                    continue
                 if not FileHandler.extract_files(dossier_extrait):
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Aucun modèle 3D pris en charge dans « {chemin_relatif.name} ».",
+                    destination.unlink(missing_ok=True)
+                    shutil.rmtree(dossier_extrait, ignore_errors=True)
+                    budget_decompression[0] = budget_avant_archive
+                    taille_lot -= len(donnees)
+                    fichiers_ignores.append(
+                        f"{nom_fichier} : aucun modèle 3D pris en charge dans cette archive."
                     )
+                    continue
+                fichiers_ignores.extend(
+                    f"{nom_fichier} → {chemin_archive} : archive imbriquée invalide "
+                    "ou trop volumineuse ignorée."
+                    for chemin_archive in archives_imbriquees_ignorees
+                )
                 archives.append((chemin_relatif.with_suffix(""), chemin_relatif))
 
         chemins_modeles = FileHandler.extract_files(str(contenu))
         if not chemins_modeles:
+            detail = (
+                "Aucun fichier sélectionné ne contient de modèle 3D pris en charge."
+            )
+            if fichiers_ignores:
+                detail += " " + " ".join(fichiers_ignores[:5])
             raise HTTPException(
                 status_code=400,
-                detail="Le lot doit contenir au moins un modèle 3D pris en charge.",
+                detail=detail,
             )
 
         identifiant_lot = f"import-{uuid4().hex}"
@@ -773,7 +840,7 @@ async def upload_models(
                     },
                 )
             )
-        contenu.replace(dossier_final)
+        await _publier_repertoire_import(contenu, dossier_final)
 
     importation = ImportationProgression(
         id=identifiant_lot,
@@ -838,7 +905,11 @@ async def upload_models(
             detail="Les fichiers ont été reçus, mais l’état de l’import n’a pas pu être sauvegardé.",
         ) from erreur
 
-    return ImportationReponse(importation=importation, modeles=modeles)
+    return ImportationReponse(
+        importation=importation,
+        modeles=modeles,
+        fichiers_ignores=fichiers_ignores,
+    )
 
 
 @router.get("/imports", response_model=list[ImportationProgression])

@@ -23,6 +23,9 @@ const acceptedResourceFormats = [
 ]
 const acceptedFormats = [...modelFormats, ...archiveFormats, ...acceptedResourceFormats]
 const previewFormats = ['.obj', '.gltf', '.glb', '.stl', '.fbx']
+const maxModelFileBytes = 50 * 1024 * 1024
+const maxArchiveFileBytes = 200 * 1024 * 1024
+const maxImportBytes = 200 * 1024 * 1024
 const selectedFiles = ref<File[]>([])
 const uploading = ref(false)
 const uploadProgress = ref<number | null>(null)
@@ -74,38 +77,58 @@ function cleFichierSelectionne(file: File) {
   return (file.webkitRelativePath || file.name).toLocaleLowerCase()
 }
 
+function extensionFichier(file: File) {
+  return `.${file.name.split('.').pop()?.toLocaleLowerCase()}`
+}
+
+function messageFichiersIgnores(fichiers: string[]) {
+  if (!fichiers.length) return ''
+  const exemples = fichiers.slice(0, 3).join(' · ')
+  const reste = fichiers.length > 3 ? ` · et ${fichiers.length - 3} autre(s)` : ''
+  return `${fichiers.length} fichier(s) ignoré(s) : ${exemples}${reste}`
+}
+
 function setSelectedFiles(files: File[]) {
   error.value = ''
   success.value = ''
-  warning.value = ''
-
-  const fichiersNonPrisEnCharge = files.filter(
-    (file) => !acceptedFormats.includes(`.${file.name.split('.').pop()?.toLocaleLowerCase()}`),
-  )
-  const fichiersAcceptes = files.filter((file) =>
-    acceptedFormats.includes(`.${file.name.split('.').pop()?.toLocaleLowerCase()}`),
-  )
-  if (fichiersNonPrisEnCharge.length) {
-    warning.value = `${fichiersNonPrisEnCharge.length} fichier(s) ignoré(s), format non pris en charge.`
-  }
-  if (!fichiersAcceptes.length) {
-    error.value = 'Aucun format pris en charge parmi les fichiers sélectionnés.'
-    return
-  }
+  const fichiersIgnores: string[] = []
 
   const cheminsDejaSelectionnes = new Set(selectedFiles.value.map(cleFichierSelectionne))
-  const nouveauxFichiers = fichiersAcceptes.filter((file) => {
+  const candidats: File[] = []
+  for (const file of files) {
+    const extension = extensionFichier(file)
+    if (!acceptedFormats.includes(extension)) {
+      fichiersIgnores.push(`${file.name} : format non pris en charge`)
+      continue
+    }
+
+    const limiteFichier = archiveFormats.includes(extension)
+      ? maxArchiveFileBytes
+      : maxModelFileBytes
+    if (file.size > limiteFichier) {
+      const limiteMio = Math.round(limiteFichier / (1024 * 1024))
+      fichiersIgnores.push(`${file.name} : dépasse la limite de ${limiteMio} Mio`)
+      continue
+    }
+
     const chemin = cleFichierSelectionne(file)
-    if (cheminsDejaSelectionnes.has(chemin)) return false
+    if (cheminsDejaSelectionnes.has(chemin)) {
+      fichiersIgnores.push(`${file.name} : déjà sélectionné`)
+      continue
+    }
     cheminsDejaSelectionnes.add(chemin)
-    return true
-  })
-  const doublons = fichiersAcceptes.length - nouveauxFichiers.length
-  if (doublons && !warning.value) {
-    warning.value = `${doublons} fichier(s) déjà sélectionné(s) ignoré(s).`
+    candidats.push(file)
   }
-  if (!nouveauxFichiers.length) {
-    return
+
+  const nouveauxFichiers: File[] = []
+  let tailleSelection = selectedFiles.value.reduce((taille, file) => taille + file.size, 0)
+  for (const file of candidats) {
+    if (tailleSelection + file.size > maxImportBytes) {
+      fichiersIgnores.push(`${file.name} : le lot dépasserait la limite de 200 Mio`)
+      continue
+    }
+    nouveauxFichiers.push(file)
+    tailleSelection += file.size
   }
 
   const selectionComplete = [...selectedFiles.value, ...nouveauxFichiers]
@@ -114,11 +137,23 @@ function setSelectedFiles(files: File[]) {
     return modelFormats.includes(extension) || archiveFormats.includes(extension)
   })
   if (!contientModele) {
-    error.value = 'Ajoutez au moins un modèle 3D ou une archive ZIP.'
+    warning.value = messageFichiersIgnores(fichiersIgnores)
+    error.value = nouveauxFichiers.length
+      ? 'Ajoutez au moins un modèle 3D ou une archive ZIP avec les fichiers sélectionnés.'
+      : 'Aucun nouveau fichier admissible à ajouter. Les fichiers déjà sélectionnés sont conservés.'
+    return
+  }
+
+  if (!nouveauxFichiers.length) {
+    warning.value = messageFichiersIgnores(fichiersIgnores)
+    if (!warning.value) {
+      error.value = 'Aucun nouveau fichier à ajouter.'
+    }
     return
   }
 
   selectedFiles.value = selectionComplete
+  warning.value = messageFichiersIgnores(fichiersIgnores)
   uploaded.value = false
   importationCreee.value = ''
 }
@@ -185,6 +220,7 @@ async function submit() {
     })
     importationCreee.value = resultat.importation.id
     success.value = `${resultat.modeles.length} modèle(s) reçu(s). Consultez le détail pour voir les prochaines étapes.`
+    warning.value = messageFichiersIgnores(resultat.fichiers_ignores || [])
     uploaded.value = true
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "Impossible d'ajouter le modèle."
@@ -218,10 +254,11 @@ async function submit() {
         >
           <span class="upload-icon" aria-hidden="true">↥</span>
           <strong>{{ fileLabel }}</strong>
-          <small
-            >Déposez vos fichiers ou cliquez ici · OBJ, GLTF, GLB, STL, FBX ou ZIP · 50 Mo par
-            fichier (ZIP : 200 Mo), 200 Mo par lot</small
-          >
+          <small>
+            Déposez vos fichiers ou cliquez ici · OBJ, GLTF, GLB, STL, FBX ou ZIP · 50 Mio par
+            fichier (ZIP : 200 Mio), 200 Mio par lot. Les fichiers hors limites sont ignorés, les
+            autres restent sélectionnés.
+          </small>
           <small v-if="selectedFiles.length">
             {{ modelFiles.length }} modèle(s) détecté(s),
             {{ selectedFiles.length - modelFiles.length }} ressource(s) ou archive(s)

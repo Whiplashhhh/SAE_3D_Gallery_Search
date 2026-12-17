@@ -74,6 +74,7 @@ class ImportationProgression(BaseModel):
 class ImportationReponse(BaseModel):
     importation: ImportationProgression
     modeles: list[ModeleInfo]
+    fichiers_ignores: list[str] = Field(default_factory=list)
 
 
 class DescriptionManuelleRequete(BaseModel):

@@ -33,19 +33,30 @@ def _noms(chemins: list[str]) -> set[str]:
 
 # extract_files
 
+
 def test_extract_files_trouve_toutes_les_extensions(tmp_path):
     dossier = str(tmp_path)
     for nom in ("a.glb", "b.gltf", "c.stl", "d.obj", "e.fbx"):
         _creer_fichier(os.path.join(dossier, nom))
 
     assert _noms(FileHandler.extract_files(dossier)) == {
-        "a.glb", "b.gltf", "c.stl", "d.obj", "e.fbx"
+        "a.glb",
+        "b.gltf",
+        "c.stl",
+        "d.obj",
+        "e.fbx",
     }
 
 
 def test_extract_files_ignore_les_autres_fichiers(tmp_path):
     dossier = str(tmp_path)
-    for nom in ("modele.obj", "texture.png", "modele.mtl", "lisezmoi.txt", "archive.zip"):
+    for nom in (
+        "modele.obj",
+        "texture.png",
+        "modele.mtl",
+        "lisezmoi.txt",
+        "archive.zip",
+    ):
         _creer_fichier(os.path.join(dossier, nom))
 
     assert _noms(FileHandler.extract_files(dossier)) == {"modele.obj"}
@@ -76,9 +87,12 @@ def test_extract_files_dossier_inexistant(tmp_path):
 
 # unzip_folder
 
+
 def test_unzip_folder_extrait_a_cote_de_l_archive(tmp_path):
     dossier = str(tmp_path)
-    archive = _creer_zip(os.path.join(dossier, "chaise.zip"), {"chaise.obj": b"v 0 0 0"})
+    archive = _creer_zip(
+        os.path.join(dossier, "chaise.zip"), {"chaise.obj": b"v 0 0 0"}
+    )
 
     destination = FileHandler.unzip_folder(archive)
 
@@ -110,21 +124,54 @@ def test_unzip_folder_conserve_l_arborescence(tmp_path):
 
 def test_unzip_folder_dezippe_les_zip_imbriques(tmp_path):
     dossier = str(tmp_path)
-    interne = _creer_zip(os.path.join(dossier, "travail", "interne.zip"), {"maison.glb": b""})
+    interne = _creer_zip(
+        os.path.join(dossier, "travail", "interne.zip"), {"maison.glb": b""}
+    )
     with open(interne, "rb") as fichier:
         octets_interne = fichier.read()
-    archive = _creer_zip(os.path.join(dossier, "externe.zip"), {"sous/interne.zip": octets_interne})
+    archive = _creer_zip(
+        os.path.join(dossier, "externe.zip"), {"sous/interne.zip": octets_interne}
+    )
 
     FileHandler.unzip_folder(archive)
 
-    assert os.path.exists(os.path.join(dossier, "externe", "sous", "interne", "maison.glb"))
+    assert os.path.exists(
+        os.path.join(dossier, "externe", "sous", "interne", "maison.glb")
+    )
     # le zip imbriqué est lui aussi conservé
     assert os.path.exists(os.path.join(dossier, "externe", "sous", "interne.zip"))
 
 
+def test_unzip_folder_ignore_un_zip_imbrique_invalide_sans_perdre_les_modeles_valides(
+    tmp_path,
+    monkeypatch,
+):
+    dossier = str(tmp_path)
+    interne = _creer_zip(
+        os.path.join(dossier, "travail", "trop_grand.zip"),
+        {"fichier.txt": b"x" * 1000},
+    )
+    with open(interne, "rb") as fichier:
+        octets_interne = fichier.read()
+    archive = _creer_zip(
+        os.path.join(dossier, "externe.zip"),
+        {"maison.obj": b"o maison", "sous/trop_grand.zip": octets_interne},
+    )
+    ignores: list[str] = []
+    monkeypatch.setattr("rendu.FileHandler.TAILLE_MAX_DECOMPRESSEE", 1500)
+
+    destination = FileHandler.unzip_folder(archive, _archives_ignorees=ignores)
+
+    assert destination == os.path.join(dossier, "externe")
+    assert _noms(FileHandler.extract_files(destination)) == {"maison.obj"}
+    assert ignores == ["sous/trop_grand.zip"]
+
+
 def test_unzip_folder_refuse_un_faux_zip(tmp_path):
     dossier = str(tmp_path)
-    faux = _creer_fichier(os.path.join(dossier, "faux.zip"), b"ceci n'est pas une archive")
+    faux = _creer_fichier(
+        os.path.join(dossier, "faux.zip"), b"ceci n'est pas une archive"
+    )
 
     assert FileHandler.unzip_folder(faux) is None
     assert not os.path.exists(os.path.join(dossier, "faux"))
@@ -155,6 +202,7 @@ def test_unzip_folder_refuse_une_archive_trop_volumineuse(tmp_path, monkeypatch)
 
 
 # unzip_all
+
 
 def test_unzip_all_dezippe_toutes_les_archives_triees(tmp_path):
     dossier = str(tmp_path)

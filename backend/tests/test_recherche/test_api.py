@@ -424,6 +424,125 @@ def test_api_importe_plusieurs_modeles_et_leurs_fichiers_associes(client: TestCl
     assert client.get(f"/api/imports/{lot}").json()["nombre_modeles"] == 2
 
 
+def test_api_ignore_les_fichiers_invalides_sans_bloquer_les_modeles_valides(
+    client: TestClient,
+):
+    response = client.post(
+        "/api/models/uploads",
+        files=[
+            (
+                "fichiers",
+                ("atelier/chaise.obj", b"o chaise", "application/octet-stream"),
+            ),
+            ("fichiers", ("notes.txt", b"texte", "text/plain")),
+            ("fichiers", ("archive-invalide.zip", b"pas un zip", "application/zip")),
+        ],
+    )
+
+    assert response.status_code == 201
+    donnees = response.json()
+    assert [modele["nom"] for modele in donnees["modeles"]] == ["chaise"]
+    assert len(donnees["fichiers_ignores"]) == 2
+    assert any(
+        "notes.txt" in item and "format non pris en charge" in item
+        for item in donnees["fichiers_ignores"]
+    )
+    assert any(
+        "archive-invalide.zip" in item and "archive invalide" in item
+        for item in donnees["fichiers_ignores"]
+    )
+
+
+def test_api_ignore_un_fichier_trop_gros_sans_bloquer_les_autres(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    limite = 4 * 1024 * 1024
+    monkeypatch.setattr("src.recherche.router.TAILLE_MAX_MODELE", limite)
+    response = client.post(
+        "/api/models/uploads",
+        files=[
+            (
+                "fichiers",
+                ("trop-gros.obj", b"1" * (limite + 1), "application/octet-stream"),
+            ),
+            ("fichiers", ("maison.stl", b"1234", "application/octet-stream")),
+        ],
+    )
+
+    assert response.status_code == 201
+    donnees = response.json()
+    assert [modele["nom"] for modele in donnees["modeles"]] == ["maison"]
+    assert len(donnees["fichiers_ignores"]) == 1
+    assert "trop-gros.obj" in donnees["fichiers_ignores"][0]
+    assert "4 Mio" in donnees["fichiers_ignores"][0]
+
+
+def test_api_reessaie_la_publication_apres_un_verrou_temporaire(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    remplacer = Path.replace
+    tentatives = 0
+
+    def remplacer_apres_verrou(source: Path, destination: Path | str) -> Path:
+        nonlocal tentatives
+        if source.name == "contenu" and Path(destination).name.startswith("import-"):
+            tentatives += 1
+            if tentatives == 1:
+                raise PermissionError("verrou temporaire")
+        return remplacer(source, destination)
+
+    monkeypatch.setattr(Path, "replace", remplacer_apres_verrou)
+
+    response = client.post(
+        "/api/models/uploads",
+        files=[
+            (
+                "fichiers",
+                ("atelier/chaise.obj", b"o chaise", "application/octet-stream"),
+            )
+        ],
+    )
+
+    assert response.status_code == 201
+    assert tentatives == 2
+    assert (
+        client.app.state.models_dir
+        / response.json()["importation"]["id"]
+        / "atelier"
+        / "chaise.obj"
+    ).is_file()
+
+
+def test_api_explique_un_verrou_persistant_sur_le_dossier_modeles(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    remplacer = Path.replace
+
+    def refuser_publication(source: Path, destination: Path | str) -> Path:
+        if source.name == "contenu" and Path(destination).name.startswith("import-"):
+            raise PermissionError("accès refusé")
+        return remplacer(source, destination)
+
+    monkeypatch.setattr(Path, "replace", refuser_publication)
+
+    response = client.post(
+        "/api/models/uploads",
+        files=[
+            (
+                "fichiers",
+                ("atelier/chaise.obj", b"o chaise", "application/octet-stream"),
+            )
+        ],
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"].startswith("Impossible de finaliser l’import")
+    assert not list(client.app.state.models_dir.glob("import-*"))
+
+
 def test_api_importe_chaque_modele_d_un_zip(client: TestClient):
     contenu_zip = io.BytesIO()
     with zipfile.ZipFile(contenu_zip, "w") as archive:
@@ -849,7 +968,11 @@ def test_api_une_archive_zip_n_est_limitee_que_par_la_taille_d_un_import(
     )
 
     assert accepte.status_code == 201
-    assert refuse.status_code == 413
+    assert refuse.status_code == 400
+    assert (
+        "Aucun fichier sélectionné ne contient de modèle 3D pris en charge."
+        in refuse.json()["detail"]
+    )
     assert "gros.obj" in refuse.json()["detail"]
 
 

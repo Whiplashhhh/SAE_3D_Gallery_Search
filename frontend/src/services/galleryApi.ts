@@ -85,6 +85,7 @@ export interface DescriptionManuelle {
 interface ImportationReponse {
   importation: ImportationProgression
   modeles: ApiModelInfo[]
+  fichiers_ignores?: string[]
 }
 
 function isImportationReponse(value: unknown): value is ImportationReponse {
@@ -212,7 +213,18 @@ export async function uploadModels(
       try {
         payload = JSON.parse(request.responseText) as unknown
       } catch {
-        reject(new Error("La réponse de l'API n'est pas un JSON valide."))
+        const detail = request.responseText
+          .replace(/<[^>]*>/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 200)
+        reject(
+          new Error(
+            request.status >= 400
+              ? `L'API a répondu avec le statut ${request.status}${detail ? ` : ${detail}` : '.'}`
+              : "La réponse de l'API n'est pas un JSON valide.",
+          ),
+        )
         return
       }
 
