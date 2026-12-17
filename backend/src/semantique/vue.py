@@ -18,7 +18,11 @@ from contrats import journaliser
 from ollama.client import ClientOllama, ReponseVide, StatistiquesTokens
 from semantique.modeles import SortieVueVlm
 
-PROMPT_VUE = (Path(__file__).parent / "prompts" / "vue.md").read_text(encoding="utf-8")
+_PROMPTS = Path(__file__).parent / "prompts"
+PROMPT_VUE = (_PROMPTS / "vue.md").read_text(encoding="utf-8")
+PROMPT_VUE_COULEURS_ARTIFICIELLES = (_PROMPTS / "vue_couleurs_artificielles.md").read_text(
+    encoding="utf-8"
+)
 
 
 class DescriptionImpossible(Exception):
@@ -37,18 +41,25 @@ def decrire_vue(
     client: ClientOllama,
     *,
     id_modele: str | None = None,
+    couleurs_artificielles: bool = False,
     config: Config | None = None,
     on_usage: Callable[[StatistiquesTokens], None] | None = None,
 ) -> SortieVueVlm:
     """Demande au VLM de décrire une vue et renvoie sa réponse validée.
+
+    Si couleurs_artificielles, le VLM est prévenu que les couleurs de l'image
+    viennent de la palette du rendu, et la liste couleurs renvoyée est vide.
 
     throw DescriptionImpossible si aucune réponse n'est valide, après avoir
     écrit l'échec dans le journal.
     """
     config = config or obtenir_config()
     chemin_png = Path(chemin_png)
+    prompt = PROMPT_VUE + (
+        PROMPT_VUE_COULEURS_ARTIFICIELLES if couleurs_artificielles else ""
+    )
     messages = [
-        {"role": "system", "content": PROMPT_VUE},
+        {"role": "system", "content": prompt},
         {"role": "user", "content": "Décris cette vue."},
     ]
 
@@ -68,7 +79,11 @@ def decrire_vue(
                 texte = client.chat(config.modele_vlm, messages, **arguments)
                 if on_usage is not None:
                     on_usage(StatistiquesTokens(None, None))
-            return SortieVueVlm.model_validate_json(texte)
+            sortie = SortieVueVlm.model_validate_json(texte)
+            # Les couleurs de la palette ne sont jamais celles du modèle
+            if couleurs_artificielles:
+                return sortie.model_copy(update={"couleurs": []})
+            return sortie
         except (ValidationError, ReponseVide) as erreur:
             # Réponse vide ou hors format : on redemande
             journaliser(

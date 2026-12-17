@@ -20,9 +20,11 @@ from ollama.client import ClientOllama, ReponseVide, StatistiquesTokens
 from semantique.modeles import SortieFusionLlm, SortieVueVlm
 from semantique.vue import motif_refus
 
-PROMPT_FUSION = (Path(__file__).parent / "prompts" / "fusion.md").read_text(
-    encoding="utf-8"
-)
+_PROMPTS = Path(__file__).parent / "prompts"
+PROMPT_FUSION = (_PROMPTS / "fusion.md").read_text(encoding="utf-8")
+PROMPT_FUSION_COULEURS_ARTIFICIELLES = (
+    _PROMPTS / "fusion_couleurs_artificielles.md"
+).read_text(encoding="utf-8")
 
 
 class FusionImpossible(Exception):
@@ -34,10 +36,14 @@ def fusionner_descriptions(
     client: ClientOllama,
     *,
     id_modele: str | None = None,
+    couleurs_artificielles: bool = False,
     config: Config | None = None,
     on_usage: Callable[[StatistiquesTokens], None] | None = None,
 ) -> SortieFusionLlm:
     """Demande au LLM de fusionner les descriptions des vues et renvoie sa réponse validée.
+
+    Si couleurs_artificielles, le LLM est prévenu que le modèle n'a pas de
+    couleur d'origine.
 
     throw ValueError si la liste est vide (aucun appel au LLM).
     throw FusionImpossible si aucune réponse n'est valide, après avoir écrit
@@ -48,8 +54,11 @@ def fusionner_descriptions(
 
     config = config or obtenir_config()
     vues = [description.model_dump() for description in descriptions]
+    prompt = PROMPT_FUSION + (
+        PROMPT_FUSION_COULEURS_ARTIFICIELLES if couleurs_artificielles else ""
+    )
     messages = [
-        {"role": "system", "content": PROMPT_FUSION},
+        {"role": "system", "content": prompt},
         {"role": "user", "content": json.dumps(vues, ensure_ascii=False, indent=2)},
     ]
 

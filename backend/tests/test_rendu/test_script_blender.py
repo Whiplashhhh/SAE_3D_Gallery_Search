@@ -72,6 +72,7 @@ def test_rendu_reel_deux_puis_quatre_vues(tmp_path):
 
     deux = rendre_modele(modele, 2, **options)
     assert deux.moteur.startswith("blender-")
+    assert deux.couleurs_artificielles is True  # .obj sans texture : palette
     for vue in deux.vues:
         assert _taille_png(tmp_path / vue.chemin) == (64, 64)
     assert _taille_png(tmp_path / deux.vignette) == (32, 32)
