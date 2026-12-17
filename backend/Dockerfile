@@ -2,7 +2,7 @@
 # et les chemins relatifs du .env (./donnees/...) tombent dans le volume monté sur /app/donnees.
 
 # --- API (Lot C) ---------------------------------------------------------------------------
-FROM python:3.12-slim AS api
+FROM python:3.12-slim-bookworm AS api
 
 ENV UV_LINK_MODE=copy \
     PATH=/app/backend/.venv/bin:$PATH \
@@ -11,7 +11,7 @@ ENV UV_LINK_MODE=copy \
 
 WORKDIR /app/backend
 
-RUN apt-get update \
+RUN apt-get -o Acquire::Check-Valid-Until=false -o Acquire::Check-Date=false update \
     && apt-get install -y --no-install-recommends blender \
     && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir uv
@@ -35,7 +35,7 @@ FROM debian:bookworm-slim AS blender
 
 ARG BLENDER_VERSION=5.2.5
 
-RUN apt-get update \
+RUN apt-get -o Acquire::Check-Valid-Until=false -o Acquire::Check-Date=false update \
     && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
     && rm -rf /var/lib/apt/lists/*
 RUN curl -fsSL "https://download.blender.org/release/Blender${BLENDER_VERSION%.*}/blender-${BLENDER_VERSION}-linux-x64.tar.xz" \
@@ -46,7 +46,7 @@ RUN curl -fsSL "https://download.blender.org/release/Blender${BLENDER_VERSION%.*
 FROM api AS indexeur
 
 # Bibliothèques système chargées par Blender, même sans interface
-RUN apt-get update \
+RUN apt-get -o Acquire::Check-Valid-Until=false -o Acquire::Check-Date=false update \
     && apt-get install -y --no-install-recommends \
         libegl1 libgl1 libice6 libsm6 libx11-6 libxfixes3 libxi6 libxkbcommon0 \
         libxrender1 libxxf86vm1 \
