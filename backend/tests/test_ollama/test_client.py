@@ -184,6 +184,24 @@ def test_chat_reponse_vide_donne_la_raison_d_arret():
     client._client.close()
 
 
+def test_chat_desactive_la_reflexion_du_modele():
+    import json
+
+    recus = []
+
+    def gestionnaire(request: httpx.Request) -> httpx.Response:
+        recus.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(200, json={"message": {"content": "ok"}})
+
+    client = client_chat(gestionnaire)
+    client.chat("gemma4:26b", [{"role": "user", "content": "bonjour"}])
+    client.chat_avec_statistiques("gemma4:26b", [{"role": "user", "content": "bonjour"}])
+
+    # La réflexion coûte 5 à 8 fois plus de temps sans meilleure fiche (comparatif-modeles.md)
+    assert [corps["think"] for corps in recus] == [False, False]
+    client._client.close()
+
+
 def test_chat_envoie_num_ctx_quand_il_est_configure():
     import json
 

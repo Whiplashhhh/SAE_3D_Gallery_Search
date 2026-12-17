@@ -204,6 +204,10 @@ class ClientOllama:
             "model": modele,
             "messages": messages,
             "stream": False,
+            # Réflexion coupée : 5 à 8 fois plus lente sans meilleure réponse, et elle peut
+            # épuiser le contexte avant d'écrire (docs/comparatif-modeles.md). Sans effet sur
+            # un modèle qui ne réfléchit pas.
+            "think": False,
         }
         if self.num_ctx is not None:
             payload["options"] = {"num_ctx": self.num_ctx}
