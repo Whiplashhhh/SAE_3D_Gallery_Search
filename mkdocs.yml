@@ -11,6 +11,7 @@ nav:
   - Documentation technique:
       - Architecture: technique/architecture.md
       - Décisions: DECISION.md
+      - Comparatif des modèles: comparatif-modeles.md
       - Installation & déploiement: technique/deploiement.md
   - Documentation utilisateur:
       - Guide d'utilisation: utilisateur/guide.md
