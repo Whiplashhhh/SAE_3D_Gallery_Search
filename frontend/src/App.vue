@@ -32,6 +32,10 @@ function search() {
         <button type="submit">Rechercher</button>
       </form>
 
+      <RouterLink class="add-model-mobile-link" to="/ajouter">
+        <span aria-hidden="true">+</span> Ajouter
+      </RouterLink>
+
       <nav aria-label="Navigation principale">
         <RouterLink to="/">Accueil</RouterLink>
         <RouterLink :to="{ name: 'search', query: { q: '' } }">Catalogue</RouterLink>

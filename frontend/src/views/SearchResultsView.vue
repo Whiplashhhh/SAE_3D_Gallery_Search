@@ -11,6 +11,7 @@ import {
   searchModels,
   type GalleryModel,
   type ModelExportEdit,
+  updateModelMetadata,
 } from '../services/galleryApi'
 import './SearchResultsView.css'
 
@@ -28,6 +29,12 @@ const exportLoading = ref(false)
 const exporting = ref(false)
 const exportError = ref('')
 const exportModels = ref<ModelExportEdit[]>([])
+const editingModelId = ref('')
+const editName = ref('')
+const editDescription = ref('')
+const editError = ref('')
+const savingModelId = ref('')
+const hasQuery = computed(() => Boolean(query.value.trim()))
 const exportValid = computed(
   () =>
     exportModels.value.length > 0 &&
@@ -135,6 +142,48 @@ async function telechargerExport() {
   }
 }
 
+function commencerModification(model: GalleryModel) {
+  editingModelId.value = model.id
+  editName.value = model.title
+  editDescription.value = model.description
+  editError.value = ''
+}
+
+function annulerModification() {
+  editingModelId.value = ''
+  editError.value = ''
+}
+
+async function enregistrerModification(model: GalleryModel) {
+  if (!editName.value.trim() || !editDescription.value.trim()) {
+    editError.value = 'Le nom et la description sont obligatoires.'
+    return
+  }
+
+  savingModelId.value = model.id
+  editError.value = ''
+  try {
+    const updated = await updateModelMetadata(model.id, {
+      nom: editName.value,
+      description: editDescription.value,
+    })
+    results.value = results.value.map((result) =>
+      result.id === updated.id ? { ...updated, score: result.score } : result,
+    )
+    exportModels.value = exportModels.value.map((item) =>
+      item.id === updated.id
+        ? { ...item, nom: updated.title, description: updated.description }
+        : item,
+    )
+    editingModelId.value = ''
+  } catch (cause) {
+    editError.value =
+      cause instanceof Error ? cause.message : 'Impossible d’enregistrer les modifications.'
+  } finally {
+    savingModelId.value = ''
+  }
+}
+
 watch(
   () => [route.query.q, route.query.categorie],
   ([q, categorieUrl]) => {
@@ -186,7 +235,7 @@ async function removeModel(model: GalleryModel) {
       <div class="results-top">
         <div>
           <p class="eyebrow">CATALOGUE 3D</p>
-          <h1 v-if="query">
+          <h1 v-if="hasQuery">
             Résultats pour <em>« {{ query }} »</em>
           </h1>
           <h1 v-else>Tous les modèles</h1>
@@ -221,7 +270,7 @@ async function removeModel(model: GalleryModel) {
         <span class="sort-label">Triés par pertinence <span aria-hidden="true">⌄</span></span>
       </div>
 
-      <section v-if="!query && results.length" class="batch-export">
+      <section v-if="!hasQuery && results.length" class="batch-export">
         <div class="batch-export-heading">
           <div>
             <h2>Exporter le catalogue</h2>
@@ -234,7 +283,8 @@ async function removeModel(model: GalleryModel) {
 
         <div v-if="exportOpen" class="batch-export-editor">
           <p class="batch-export-note">
-            Les changements sont inclus dans le ZIP et ne modifient pas les fiches du catalogue.
+            Les changements faits ici ne modifient que le ZIP. Pour enregistrer une fiche, utilisez
+            « Modifier » sur sa carte.
           </p>
           <p v-if="exportLoading" class="catalogue-status" role="status">
             Chargement de tous les modèles...
@@ -312,11 +362,46 @@ async function removeModel(model: GalleryModel) {
                 </div>
               </div>
             </RouterLink>
+            <form
+              v-if="editingModelId === product.id"
+              class="result-model-editor"
+              @submit.prevent="enregistrerModification(product)"
+            >
+              <label>
+                Nom
+                <input v-model="editName" type="text" maxlength="200" required />
+              </label>
+              <label>
+                Description
+                <textarea v-model="editDescription" rows="3" required />
+              </label>
+              <p v-if="editError" class="result-edit-error" role="alert">{{ editError }}</p>
+              <div class="result-edit-actions">
+                <button type="submit" :disabled="savingModelId === product.id">
+                  {{ savingModelId === product.id ? 'Enregistrement...' : 'Enregistrer' }}
+                </button>
+                <button
+                  type="button"
+                  :disabled="Boolean(savingModelId)"
+                  @click="annulerModification"
+                >
+                  Annuler
+                </button>
+              </div>
+            </form>
             <div class="result-card-actions">
+              <button
+                class="edit-model-button"
+                type="button"
+                :disabled="Boolean(savingModelId)"
+                @click="commencerModification(product)"
+              >
+                Modifier
+              </button>
               <button
                 class="delete-model-button"
                 type="button"
-                :disabled="deletingId === product.id"
+                :disabled="deletingId === product.id || savingModelId === product.id"
                 @click="removeModel(product)"
               >
                 {{ deletingId === product.id ? 'Suppression...' : 'Supprimer' }}

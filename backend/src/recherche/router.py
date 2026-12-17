@@ -35,6 +35,7 @@ from ..contrats.schemas.recherche import (
     ImportationReponse,
     ModeleDetail,
     ModeleInfo,
+    ModifierModeleRequete,
     RechercheReponse,
     RechercheRequete,
     StatsReponse,
@@ -1282,6 +1283,46 @@ def get_modele(
         ),
         mode_description=fiche.mode_description,
     )
+
+
+@router.patch("/modeles/{id}", response_model=ModeleInfo)
+async def modifier_modele(
+    id: str,
+    donnees: ModifierModeleRequete,
+    request: Request,
+    chargeur: Annotated[ChargeurFiches, Depends(get_chargeur_fiches)],
+    indexation: Annotated[ServiceIndexation, Depends(get_indexation)],
+):
+    """Met à jour le nom et la description d'une fiche puis sa recherche sémantique."""
+    fiche = chargeur.obtenir(id)
+    if fiche is None:
+        raise HTTPException(status_code=404, detail="modèle introuvable")
+
+    vecteur = await asyncio.to_thread(
+        request.app.state.embeddings.encoder,
+        donnees.description,
+    )
+    fiche_modifiee = fiche.model_copy(
+        update={
+            "titre": donnees.nom,
+            "description": donnees.description,
+            "embedding": Embedding(
+                modele=fiche.embedding.modele,
+                dimension=len(vecteur),
+                vecteur=vecteur,
+            ),
+        }
+    )
+    await asyncio.to_thread(indexation.indexer, fiche_modifiee)
+    try:
+        ecrire_json(fiche_modifiee, chargeur.dossier / f"{id}.json")
+    except OSError as erreur:
+        logger.exception("Impossible d'enregistrer la fiche modifiée %s.", id)
+        raise HTTPException(
+            status_code=500,
+            detail="Impossible d'enregistrer les modifications du modèle.",
+        ) from erreur
+    return fiche_info(fiche_modifiee)
 
 
 @router.get("/modeles/{id}/fichier")

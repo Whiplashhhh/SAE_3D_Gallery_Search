@@ -67,6 +67,25 @@ nav a:hover {
   background: none;
 }
 
+.add-model-mobile-link {
+  display: none;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  padding: 9px 10px;
+  border-radius: 6px;
+  color: #fff;
+  background: #536cdb;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.add-model-mobile-link:hover,
+.add-model-mobile-link.router-link-active {
+  color: #fff;
+  background: #4058c5;
+}
+
 .header-search,
 .hero-search,
 .results-search {
@@ -640,10 +659,15 @@ mark {
   .header-search {
     width: auto;
     flex: 1;
+    min-width: 0;
   }
 
   nav {
     display: none;
+  }
+
+  .add-model-mobile-link {
+    display: inline-flex;
   }
 
   .hero-art {
@@ -663,6 +687,10 @@ mark {
   .hero-content,
   .featured-section {
     width: min(100% - 30px, 1120px);
+  }
+
+  .header-content {
+    gap: 10px;
   }
 
   .header-search button {

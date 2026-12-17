@@ -8,6 +8,8 @@
 }
 
 .result-card-actions {
+  display: flex;
+  gap: 8px;
   padding: 0 17px 17px;
 }
 
@@ -33,6 +35,90 @@
 
 .result-card-actions .delete-model-button {
   margin-top: 0;
+}
+
+.edit-model-button {
+  padding: 7px 10px;
+  border: 1px solid #cbd2f2;
+  border-radius: 5px;
+  color: #536cdb;
+  background: #f7f8ff;
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.edit-model-button:hover:not(:disabled) {
+  color: #fff;
+  background: #536cdb;
+}
+
+.edit-model-button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.result-model-editor {
+  display: grid;
+  gap: 10px;
+  margin: 0 17px 14px;
+  padding: 14px;
+  border: 1px solid #dfe1e8;
+  border-radius: 7px;
+  background: #fff;
+}
+
+.result-model-editor label {
+  display: grid;
+  gap: 6px;
+  color: #555b68;
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.result-model-editor input,
+.result-model-editor textarea {
+  width: 100%;
+  padding: 8px 9px;
+  border: 1px solid #dfe1e8;
+  border-radius: 5px;
+  color: #252a36;
+  background: #fff;
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 400;
+}
+
+.result-model-editor textarea {
+  resize: vertical;
+}
+
+.result-edit-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.result-edit-actions button {
+  padding: 7px 10px;
+  border-radius: 5px;
+  color: #fff;
+  background: #536cdb;
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.result-edit-actions button + button {
+  color: #555b68;
+  background: #f0f1f5;
+}
+
+.result-edit-actions button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.result-edit-error {
+  color: #a2525b;
+  font-size: 0.78rem;
 }
 
 .results-search select {

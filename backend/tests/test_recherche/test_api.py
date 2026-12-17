@@ -168,6 +168,29 @@ def test_api_modele_existant_repond_200(client: TestClient):
     assert response.json()["nom"] == "Chaise de bureau"
 
 
+def test_api_modifie_et_reindexe_nom_et_description_du_modele(client: TestClient):
+    response = client.patch(
+        f"/api/modeles/{ID_CHAISE}",
+        json={"nom": "Chaise préférée", "description": "Un siège confortable."},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["nom"] == "Chaise préférée"
+    fiche = json.loads(
+        (client.app.state.chargeur_fiches.dossier / f"{ID_CHAISE}.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    index = client.app.state.chroma.collection.get(
+        ids=[ID_CHAISE],
+        include=["documents", "metadatas"],
+    )
+    assert fiche["titre"] == "Chaise préférée"
+    assert fiche["description"] == "Un siège confortable."
+    assert index["documents"] == ["Un siège confortable."]
+    assert index["metadatas"][0]["titre"] == "Chaise préférée"
+
+
 def test_api_exporte_tous_les_modeles_avec_leurs_nouveaux_noms_et_descriptions(
     client: TestClient,
 ):

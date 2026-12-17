@@ -305,6 +305,29 @@ export async function deleteModel(id: string): Promise<void> {
   }
 }
 
+/** Met à jour le nom et la description enregistrés d'une fiche du catalogue. */
+export async function updateModelMetadata(
+  id: string,
+  metadata: Pick<ModelExportEdit, 'nom' | 'description'>,
+): Promise<GalleryModel> {
+  const response = await fetch(`/api/modeles/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(metadata),
+  })
+  if (!response.ok) {
+    let detail = `L'API a répondu avec le statut ${response.status}.`
+    try {
+      const payload = (await response.json()) as { detail?: string }
+      if (payload.detail) detail = payload.detail
+    } catch {
+      // Le message HTTP reste utile si l'API ne renvoie pas de détail JSON.
+    }
+    throw new Error(detail)
+  }
+  return toModel((await response.json()) as ApiModelInfo)
+}
+
 /** Charge le catalogue complet et convertit chaque réponse au format frontend. */
 export async function listModels(): Promise<GalleryModel[]> {
   const models = await request<ApiModelInfo[]>('/api/models')

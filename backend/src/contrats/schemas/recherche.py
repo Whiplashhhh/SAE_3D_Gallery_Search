@@ -96,6 +96,11 @@ class ModeleDetail(ModeleInfo):
     mode_description: Literal["ia", "manuelle"] = "ia"
 
 
+class ModifierModeleRequete(BaseModel):
+    nom: TexteNonVide = Field(max_length=200)
+    description: TexteNonVide
+
+
 class ModeleExportRequete(BaseModel):
     id: IdModele
     nom: TexteNonVide = Field(max_length=200)
