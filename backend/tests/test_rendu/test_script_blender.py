@@ -93,7 +93,7 @@ Kd {r} {g} {b}
     ("kd", "artificielles"),
     [
         ((1.0, 0.0, 0.0), False),  # une vraie couleur, sans texture : modèle gardé tel quel
-        ((0.8, 0.8, 0.8), True),  # gris par défaut : palette
+        ((0.8, 0.8, 0.8), False),  # .mtl lié, même gris : on ne recolore pas
     ],
 )
 def test_rendu_reel_couleur_sans_texture(tmp_path, kd, artificielles):
