@@ -6,8 +6,9 @@ Point d'entrée exécuté par Blender sans interface :
     blender --background --python-exit-code 1 --python src/rendu/script_blender.py --
         <modele> <dossier_sortie> [--vues a,b] [--resolution 512] [--vignette 256]
 
-Si le modèle a des textures (intégrées ou retrouvées dans son dossier), elles
-sont rendues telles quelles ; sinon chaque pièce reçoit une couleur de la palette.
+Si le modèle a des textures (intégrées ou retrouvées dans son dossier), un .mtl
+lié (pour un .obj) ou au moins une vraie couleur, il est rendu tel quel ; sinon
+chaque pièce reçoit une couleur de la palette.
 
 Écrit <dossier_sortie>/<nom_vue>.png pour chaque vue demandée (et vignette.png
 si --vignette > 0), puis affiche les lignes RENDU_MOTEUR=... et
@@ -22,6 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from rendu import scene_blender
 from rendu.arguments import lire_arguments
+from rendu.couleurs import a_un_mtl
 from rendu.vues import VUES_DIAGONALES_2
 
 NOM_VIGNETTE = "vignette.png"
@@ -40,10 +42,12 @@ def main(argv: list[str]) -> None:
     maillages = [obj for obj in importes if obj.type == "MESH"]
     scene_blender.relier_textures(arguments.chemin_modele, maillages)
 
-    # Un modèle texturé, ou qui a au moins une vraie couleur, garde ses matériaux
-    # d'origine ; sinon une couleur vive par pièce
+    # Un modèle texturé, un .obj avec son .mtl, ou un modèle qui a au moins une vraie
+    # couleur garde ses matériaux d'origine ; sinon une couleur vive par pièce
     couleurs_artificielles = not (
-        scene_blender.a_des_textures(maillages) or scene_blender.a_des_couleurs(maillages)
+        scene_blender.a_des_textures(maillages)
+        or a_un_mtl(arguments.chemin_modele)
+        or scene_blender.a_des_couleurs(maillages)
     )
     if not couleurs_artificielles:
         print("Couleurs d'origine conservées")
