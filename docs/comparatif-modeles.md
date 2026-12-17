@@ -195,7 +195,8 @@ recharger. Avec `gemma4:26b` pour les deux étapes, un seul modèle reste charg�
 **Appliqué le 17-12-2026 (D38)** :
 
 1. `.env` et `.env.example` : `MODELE_VLM=gemma4:26b` et `MODELE_LLM=gemma4:26b`.
-2. `ClientOllama.chat_avec_statistiques` envoie `"think": false` à chaque appel de `/api/chat`.
+2. Les clients Ollama (`ClientOllama` et `AsyncClientOllama`, utilisé par l'indexation) envoient
+   `"think": false` à chaque appel de `/api/chat`.
    Les modèles sans réflexion (`qwen3-vl:8b-instruct`, `llama3.2:3b`) l'acceptent sans effet
    (vérifié : HTTP 200).
 3. Reste à faire : revalider sur tout le catalogue de test, les mesures ci-dessus portent sur

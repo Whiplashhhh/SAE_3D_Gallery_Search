@@ -284,8 +284,8 @@ Pour chacune : **ce qu'on a choisi** et **pourquoi**.
 ## 17-12-2026 — Comparatif des modèles du serveur Ollama
 
 ### D38. `gemma4:26b` pour le VLM et le LLM, sans réflexion
-- **Choix** : `MODELE_VLM` et `MODELE_LLM` valent `gemma4:26b`. `ClientOllama` envoie
-  `"think": false` à chaque appel de chat. L'embedding reste `embeddinggemma`.
+- **Choix** : `MODELE_VLM` et `MODELE_LLM` valent `gemma4:26b`. `ClientOllama` et
+  `AsyncClientOllama` envoient `"think": false` à chaque appel de chat. L'embedding reste `embeddinggemma`.
 - **Pourquoi** : banc d'essai sur le serveur de l'IUT, qui n'a pas de GPU
   ([comparatif](comparatif-modeles.md)). `gemma4:26b` décrit une vue en environ 11 s, contre 23 s
   pour `qwen3-vl:8b-instruct` ; il reconnaît mieux les objets et applique la règle du socle. C'est

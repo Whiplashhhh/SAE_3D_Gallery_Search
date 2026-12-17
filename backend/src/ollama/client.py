@@ -66,6 +66,54 @@ class ReponseVide(OllamaErreur):
     peut suffire : c'est à l'appelant de relancer."""
 
 
+def _corps_chat(
+    modele: str,
+    messages: Sequence[dict[str, Any]],
+    schema: Any | None,
+    images: Sequence[bytes] | None,
+    num_ctx: int | None,
+) -> dict[str, Any]:
+    """Corps de POST /api/chat, commun aux clients synchrone et asynchrone.
+
+    Les images vont dans le dernier message. num_ctx None garde le contexte du serveur.
+    """
+    messages = [dict(message) for message in messages]
+    if images:
+        messages[-1]["images"] = [base64.b64encode(image).decode("ascii") for image in images]
+    payload: dict[str, Any] = {
+        "model": modele,
+        "messages": messages,
+        "stream": False,
+        # Réflexion coupée : 5 à 8 fois plus lente sans meilleure réponse, et elle peut
+        # épuiser le contexte avant d'écrire (docs/comparatif-modeles.md). Sans effet sur
+        # un modèle qui ne réfléchit pas.
+        "think": False,
+    }
+    if num_ctx is not None:
+        payload["options"] = {"num_ctx": num_ctx}
+    if schema is not None:
+        payload["format"] = (
+            schema.model_json_schema() if hasattr(schema, "model_json_schema") else schema
+        )
+    return payload
+
+
+def _lire_reponse_chat(reponse: dict[str, Any]) -> tuple[str, StatistiquesTokens]:
+    """Texte et compteurs d'une réponse /api/chat ; ReponseVide si le texte manque."""
+    message = reponse.get("message")
+    texte = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(texte, str) or not texte.strip():
+        raise ReponseVide(
+            f"Réponse Ollama /api/chat invalide : texte absent "
+            f"(done_reason={reponse.get('done_reason')})."
+        )
+    statistiques = StatistiquesTokens(
+        _compteur(reponse, "prompt_eval_count"),
+        _compteur(reponse, "eval_count"),
+    )
+    return texte, statistiques
+
+
 class ClientOllama:
     """Client HTTP minimal pour les opérations Ollama utilisées par l'API."""
 
@@ -195,40 +243,8 @@ class ClientOllama:
         images: Sequence[bytes] | None = None,
     ) -> tuple[str, StatistiquesTokens]:
         """Envoie un chat et retourne le texte avec les compteurs d'entrée/sortie."""
-        messages = [dict(message) for message in messages]
-        if images:
-            messages[-1]["images"] = [
-                base64.b64encode(image).decode("ascii") for image in images
-            ]
-        payload: dict[str, Any] = {
-            "model": modele,
-            "messages": messages,
-            "stream": False,
-            # Réflexion coupée : 5 à 8 fois plus lente sans meilleure réponse, et elle peut
-            # épuiser le contexte avant d'écrire (docs/comparatif-modeles.md). Sans effet sur
-            # un modèle qui ne réfléchit pas.
-            "think": False,
-        }
-        if self.num_ctx is not None:
-            payload["options"] = {"num_ctx": self.num_ctx}
-        if schema is not None:
-            if hasattr(schema, "model_json_schema"):
-                payload["format"] = schema.model_json_schema()
-            else:
-                payload["format"] = schema
-        reponse = self._requete_json("POST", "/api/chat", payload)
-        message = reponse.get("message")
-        texte = message.get("content") if isinstance(message, dict) else None
-        if not isinstance(texte, str) or not texte.strip():
-            raise ReponseVide(
-                f"Réponse Ollama /api/chat invalide : texte absent "
-                f"(done_reason={reponse.get('done_reason')})."
-            )
-        statistiques = StatistiquesTokens(
-            _compteur(reponse, "prompt_eval_count"),
-            _compteur(reponse, "eval_count"),
-        )
-        return texte, statistiques
+        payload = _corps_chat(modele, messages, schema, images, self.num_ctx)
+        return _lire_reponse_chat(self._requete_json("POST", "/api/chat", payload))
 
     def est_joignable(self) -> bool:
         """Indique si l'endpoint Ollama répond avec un statut HTTP de succès."""
@@ -352,36 +368,8 @@ class AsyncClientOllama:
         schema: Any | None = None,
         images: Sequence[bytes] | None = None,
     ) -> tuple[str, StatistiquesTokens]:
-        messages = [dict(message) for message in messages]
-        if images:
-            messages[-1]["images"] = [
-                base64.b64encode(image).decode("ascii") for image in images
-            ]
-        payload: dict[str, Any] = {
-            "model": modele,
-            "messages": messages,
-            "stream": False,
-        }
-        if self.num_ctx is not None:
-            payload["options"] = {"num_ctx": self.num_ctx}
-        if schema is not None:
-            if hasattr(schema, "model_json_schema"):
-                payload["format"] = schema.model_json_schema()
-            else:
-                payload["format"] = schema
-        reponse = await self._requete_json("POST", "/api/chat", payload)
-        message = reponse.get("message")
-        texte = message.get("content") if isinstance(message, dict) else None
-        if not isinstance(texte, str) or not texte.strip():
-            raise ReponseVide(
-                f"Réponse Ollama /api/chat invalide : texte absent "
-                f"(done_reason={reponse.get('done_reason')})."
-            )
-        statistiques = StatistiquesTokens(
-            _compteur(reponse, "prompt_eval_count"),
-            _compteur(reponse, "eval_count"),
-        )
-        return texte, statistiques
+        payload = _corps_chat(modele, messages, schema, images, self.num_ctx)
+        return _lire_reponse_chat(await self._requete_json("POST", "/api/chat", payload))
 
     async def est_joignable(self) -> bool:
         try:

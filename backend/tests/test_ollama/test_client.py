@@ -312,4 +312,6 @@ def test_client_asynchrone_envoie_images_et_retourne_embeddings():
     assert requetes[0][0] == "/api/chat"
     assert corps_chat["format"] == {"type": "object"}
     assert corps_chat["messages"][-1]["images"] == [base64.b64encode(b"png").decode()]
+    # L'indexation passe par ce client : la réflexion doit y être coupée aussi
+    assert corps_chat["think"] is False
     assert requetes[1][0] == "/api/embed"
