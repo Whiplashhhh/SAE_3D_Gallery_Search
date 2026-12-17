@@ -278,3 +278,20 @@ Pour chacune : **ce qu'on a choisi** et **pourquoi**.
   Une consigne générale dans le prompt ne suffisait pas : elle aurait aussi fait ignorer les vraies
   couleurs des modèles texturés. Le champ vaut `false` par défaut, pour relire les manifestes
   écrits avant lui ; ces modèles doivent être rendus à nouveau pour en profiter.
+
+---
+
+## 17-12-2026 — Comparatif des modèles du serveur Ollama
+
+### D38. `gemma4:26b` pour le VLM et le LLM, sans réflexion
+- **Choix** : `MODELE_VLM` et `MODELE_LLM` valent `gemma4:26b`. `ClientOllama` et
+  `AsyncClientOllama` envoient `"think": false` à chaque appel de chat. L'embedding reste `embeddinggemma`.
+- **Pourquoi** : banc d'essai sur le serveur de l'IUT, qui n'a pas de GPU
+  ([comparatif](comparatif-modeles.md)). `gemma4:26b` décrit une vue en environ 11 s, contre 23 s
+  pour `qwen3-vl:8b-instruct` ; il reconnaît mieux les objets et applique la règle du socle. C'est
+  un modèle MoE (8 experts actifs sur 128) : rapide malgré sa taille. La réflexion rendait
+  l'étape LLM 5 fois plus lente (52 s au lieu de 10 s) pour la même fiche, et pouvait épuiser le
+  contexte de 4096 tokens (D33). Un seul modèle pour les deux étapes reste chargé en mémoire, sans
+  rechargement entre VLM et LLM. `qwen3-embedding:0.6b` ne faisait pas mieux qu'`embeddinggemma`
+  (1 requête d'écart sur 20) et aurait demandé de revectoriser toutes les fiches.
+

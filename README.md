@@ -74,8 +74,8 @@ des traitements et le dépannage.
   │                            rendu.json         (texte +    │        │                        │
   │                                               vecteur)    │        │  requête NL ──► top-k  │
   └───────────────────────────────────────────────────────────┘        └────────────────────────┘
-        Blender headless        qwen3-vl:8b-instruct                       embeddinggemma
-                                qwen3.8:27b                                (requête seule)
+        Blender headless        gemma4:26b (VLM + LLM)                     embeddinggemma
+                                                                           (requête seule)
                                 embeddinggemma
 ```
 
@@ -122,13 +122,13 @@ les PNG et un manifeste valide, et relancer la commande ne refait pas le travail
 
 **Mission** : transformer des images en texte + vecteur.
 
-- pour chaque vue, appeler le **VLM** (`qwen3-vl:8b-instruct`) avec un **schéma JSON contraint** —
+- pour chaque vue, appeler le **VLM** (`gemma4:26b`) avec un **schéma JSON contraint** —
   interdiction du texte libre, on veut du JSON typé ;
 - envoyer les descriptions de vues de façon asynchrone, avec au plus deux requêtes Ollama
   simultanées pour préserver les ressources du serveur ;
 - consigne stricte dans le prompt : décrire **uniquement ce qui est visible sur cette vue**, ne rien
   déduire, ne rien inventer sur les faces cachées ;
-- appeler le **LLM** (`qwen3.8:27b`) avec les N descriptions pour produire la fiche unifiée : titre,
+- appeler le **LLM** (`gemma4:26b`) avec les N descriptions pour produire la fiche unifiée : titre,
   description 360°, mots-clés, catégorie, couleurs, état, **et la liste des divergences entre vues** ;
 - vectoriser la description avec `embeddinggemma` ;
 - écrire le `fiche_modele.json`.
