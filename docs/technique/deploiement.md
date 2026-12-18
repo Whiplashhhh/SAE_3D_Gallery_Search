@@ -2,7 +2,8 @@
 
 ## Prérequis
 
-- Docker Desktop démarré avec le plugin Docker Compose.
+- Docker avec le plugin Docker Compose : Docker Desktop sous Windows et macOS, Docker Engine sous
+  Linux.
 - Un fichier `.env` à la racine (copie de `.env.example`) avec `OLLAMA_BASE_URL` pointant vers un
   serveur Ollama distant joignable. Les modèles VLM, LLM et embedding configurés doivent y être
   disponibles; Compose ne démarre pas son propre serveur Ollama.
@@ -16,7 +17,7 @@
 
 Depuis la racine du dépôt :
 
-```powershell
+```shell
 docker compose up --build
 ```
 
@@ -27,6 +28,11 @@ Adresses locales :
 | Galerie Vue | <http://localhost:8080> |
 | Documentation OpenAPI | <http://localhost:8000/docs> |
 | Santé API | <http://localhost:8080/api/sante> |
+
+Ces ports se changent dans `.env` : `WEB_PORT` pour la galerie (8080 par défaut, obligatoire dans
+`.env.example`) et `API_PORT` pour l'API (8000 par défaut). L'API n'est publiée que sur `127.0.0.1` :
+depuis une autre machine, on passe par la galerie, qui la joint via Nginx (`/api`). Si vous changez
+`WEB_PORT`, remplacez 8080 dans les adresses ci-dessus.
 
 Compose démarre trois services. Les Lots A, B et C partagent les fichiers de `donnees/`; Ollama est
 un service distant configuré par `OLLAMA_BASE_URL` :
@@ -55,27 +61,28 @@ corrigée : `docker compose restart indexeur`.
 
 Pour démarrer en arrière-plan :
 
-```powershell
+```shell
 docker compose up --build -d
 ```
 
 Suivre les journaux :
 
-```powershell
+```shell
 docker compose logs -f indexeur
 docker compose logs -f backend
 ```
 
 Arrêter les conteneurs :
 
-```powershell
+```shell
 docker compose down
 ```
 
 Les modèles importés, rendus, fiches, index et journal sont écrits dans `donnees/` sur la machine
 hôte, montée dans les conteneurs. `docker compose down` ne supprime pas ces données; elles restent
-dans ce dossier. Compose utilise `HOST_UID:HOST_GID` (1000 par défaut) pour les fichiers créés sous
-Linux. Supprimer un dossier de `donnees/rendus/` ou `donnees/fiches/` force son recalcul.
+dans ce dossier. Compose utilise `HOST_UID:HOST_GID` (1000 par défaut) comme propriétaire des fichiers créés :
+sous Linux, renseignez-les dans `.env` avec la sortie de `id -u` et `id -g`; sous Windows et macOS,
+la valeur par défaut convient. Supprimer un dossier de `donnees/rendus/` ou `donnees/fiches/` force son recalcul.
 
 ### Fiches de démonstration
 
@@ -83,7 +90,7 @@ Les 5 fiches de `backend/seed/fiches/` (chaise, maison, voiture, arbre, épée) 
 aucun vrai modèle : elles ne sont plus chargées au démarrage, pour ne pas se mêler aux résultats.
 Pour tester la recherche sans attendre le traitement d'un modèle :
 
-```powershell
+```shell
 docker compose exec backend python -m scripts.preparer_donnees_demo
 ```
 
@@ -92,7 +99,11 @@ Elles apparaissent dans la recherche dans les 10 s. Pour les retirer, supprimer 
 
 ## Vérifier l'état
 
-```powershell
+```shell
+# Linux / macOS
+curl http://localhost:8080/api/sante
+
+# Windows (PowerShell)
 Invoke-RestMethod http://localhost:8080/api/sante
 ```
 
@@ -114,24 +125,45 @@ Il n'est pas nécessaire de lancer manuellement les scripts de traitement après
 
 Le frontend peut être lancé séparément :
 
-```powershell
+```shell
 cd frontend
 npm ci
 npm run dev
 ```
 
 Le backend local requiert Python 3.11 à 3.14, `uv`, Blender pour le Lot A, et un serveur Ollama
-joignable avec les modèles configurés. Depuis la racine, copiez `.env.example` vers `.env`, puis
-renseignez `OLLAMA_BASE_URL`. Depuis `backend/` :
+joignable avec les modèles configurés (VLM, LLM et embedding). Depuis la racine, créez le `.env` puis
+renseignez `OLLAMA_BASE_URL` :
 
-```powershell
+```shell
+# Linux / macOS
+cp .env.example .env
+
+# Windows (PowerShell)
+Copy-Item .env.example .env
+```
+
+Comme avec Compose, il faut deux processus backend. Depuis `backend/`, lancez l'API (Lot C) :
+
+```shell
 uv sync --locked
 uv run uvicorn main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Le proxy Vite transmet les appels `/api` vers `http://127.0.0.1:8000`. Configurez
-`OLLAMA_BASE_URL` pour pointer vers votre instance Ollama et vérifiez que le modèle d'embedding
-configuré y est disponible.
+puis, dans un second terminal, toujours depuis `backend/`, l'indexeur (Lots A puis B), sans lequel
+un modèle importé n'est jamais rendu ni décrit :
+
+```shell
+uv run python scripts/surveiller_modeles.py
+```
+
+L'indexeur utilise le Blender désigné par `BLENDER_BIN` et le moteur de rendu par défaut de Blender.
+Sur une machine sans carte graphique, imposez Cycles comme dans le conteneur. `MOTEUR_RENDU` est lu
+dans l'environnement du processus, pas dans `.env` : définissez-la dans le terminal de l'indexeur
+(`export MOTEUR_RENDU=CYCLES` sous Linux et macOS, `$env:MOTEUR_RENDU = "CYCLES"` en PowerShell). Les chemins relatifs du `.env` (`./donnees/...`) partent de la racine du dépôt, quel que
+soit le dossier de lancement : l'API, l'indexeur et Compose partagent donc le même `donnees/`.
+
+Le proxy Vite transmet les appels `/api` vers `http://127.0.0.1:8000`.
 
 ## Dépannage
 
